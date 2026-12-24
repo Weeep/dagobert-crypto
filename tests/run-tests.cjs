@@ -39,3 +39,4 @@ require('./api/strategy-api.test.ts');
 require('./api/backtest-api.test.ts');
 require('./api/backtest-anatomy-api.test.ts');
 require('./infrastructure/http-read-repositories.test.ts');
+require("./application/breakout-retest.test.ts");

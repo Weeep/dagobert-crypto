@@ -11,12 +11,26 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
     name: { type: "string", minLength: 1, maxLength: 120 },
     entry: { $ref: "#/$defs/condition" },
     exit: { $ref: "#/$defs/condition" },
+    breakoutRetest: { type: "object", additionalProperties: false,
+      required: ["entryLow", "entryHigh", "stopLoss", "takeProfit", "entryCutoff", "exitCutoff", "timeZone"],
+      properties: {
+        entryLow: { $ref: "#/$defs/price" },
+        entryHigh: { $ref: "#/$defs/price" },
+        stopLoss: { $ref: "#/$defs/price" },
+        takeProfit: { $ref: "#/$defs/price" },
+        entryCutoff: { $ref: "#/$defs/sessionTime" },
+        exitCutoff: { $ref: "#/$defs/sessionTime" },
+        timeZone: { type: "string", minLength: 1 },
+      },
+    },
     entryPolicy: { type: "object", additionalProperties: false, required: ["trigger"], properties: {
       trigger: { enum: ["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE"] },
       cooldownCandles: { type: "integer", minimum: 0 },
     } },
   },
   $defs: {
+    price: { type: "string", pattern: "^\\d{1,20}(?:\\.\\d{1,18})?$" },
+    sessionTime: { type: "string", pattern: "^(?:[01]\\d|2[0-3]):[0-5]\\d$" },
     condition: { oneOf: [
       { $ref: "#/$defs/all" }, { $ref: "#/$defs/any" }, { $ref: "#/$defs/rsi" },
       { $ref: "#/$defs/emaDistance" }, { $ref: "#/$defs/candleSequence" },

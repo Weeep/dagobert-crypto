@@ -14,3 +14,5 @@ require("./integration/prisma-market-data-polling.test.ts");
 require("./integration/prisma-strategy-evaluation.test.ts");
 require("./integration/prisma-backtest-persistence.test.ts");
 require("./integration/prisma-backtest-golden.test.ts");
+require("./integration/prisma-paper-test-api.test.ts");
+require("./integration/prisma-paper-worker.test.ts");

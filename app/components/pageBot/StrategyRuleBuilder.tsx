@@ -1,3 +1,4 @@
+import { defaultBreakoutRetest } from "@/src/modules/strategy/domain/BreakoutRetest";
 import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
 import { validateStrategyDefinition, type StrategyDefinitionV1, type StrategyValidationIssue } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { StrategyRuleNode } from "./StrategyRuleNode";
@@ -20,9 +21,33 @@ export function StrategyRuleBuilder({ definition, onChange, json, onJsonChange, 
       <label className="flex flex-col gap-2 text-sm text-slate-300">Strategy name<input className={input} value={definition.name} onChange={(e) => onChange({ ...definition, name: e.target.value })} /></label>
       {onDescriptionChange && <label className="flex flex-col gap-2 text-sm text-slate-300 md:col-span-2">Description<textarea className={`${input} min-h-20`} value={description} onChange={(e) => onDescriptionChange(e.target.value)} /></label>}
     </section>
+    <section className="rounded-2xl border border-purple-800 bg-slate-900 p-4 sm:p-5">
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!definition.breakoutRetest}
+        onChange={(event) => {
+          if (event.target.checked) onChange({ ...definition, breakoutRetest: { ...defaultBreakoutRetest } });
+          else {
+            const next = { ...definition };
+            delete next.breakoutRetest;
+            onChange(next);
+          }
+        }} /> Fixed-price breakout and retest (Paper Test)</label>
+      {definition.breakoutRetest && <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <p className="col-span-full text-sm text-slate-300">A close above Entry low must be followed by a later candle that retests and closes above that level. Orders are simulated only if the current ask is in the entry band. This template replaces the indicator rules while enabled.</p>
+        {([["entryLow", "Entry low / breakout level"], ["entryHigh", "Entry high"], ["stopLoss", "Stop loss"],
+          ["takeProfit", "Take profit"], ["entryCutoff", "Entry cutoff"], ["exitCutoff", "Exit cutoff"],
+          ["timeZone", "Time zone"]] as const).map(([field, label]) => <label key={field} className="flex flex-col gap-2 text-sm">{label}
+          <input className={input} type={field.endsWith("Cutoff") ? "time" : "text"}
+            inputMode={field === "timeZone" || field.endsWith("Cutoff") ? undefined : "decimal"}
+            value={definition.breakoutRetest![field]} onChange={(event) => onChange({
+              ...definition, breakoutRetest: { ...definition.breakoutRetest!, [field]: event.target.value },
+            })} /></label>)}
+      </div>}
+    </section>
+    {!definition.breakoutRetest && <>
     <section className="rounded-2xl border border-emerald-900/70 bg-slate-900 p-4 sm:p-5"><h3 className="font-semibold text-emerald-300">Entry trigger policy</h3><div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="flex flex-col gap-2 text-sm">Trigger<select className={input} value={definition.entryPolicy?.trigger ?? "EVERY_MATCHING_CANDLE"} onChange={(e) => onChange({ ...definition, entryPolicy: { trigger: e.target.value as "EVERY_MATCHING_CANDLE" | "ON_FALSE_TO_TRUE", cooldownCandles: definition.entryPolicy?.cooldownCandles ?? 0 } })}><option value="ON_FALSE_TO_TRUE">Once per matching episode</option><option value="EVERY_MATCHING_CANDLE">Every matching candle</option></select></label><label className="flex flex-col gap-2 text-sm">Cooldown candles<input className={input} type="number" min={0} value={definition.entryPolicy?.cooldownCandles ?? 0} onChange={(e) => onChange({ ...definition, entryPolicy: { trigger: definition.entryPolicy?.trigger ?? "ON_FALSE_TO_TRUE", cooldownCandles: Math.max(0, Math.trunc(Number(e.target.value) || 0)) } })} /></label></div></section>
     <div><h3 className="mb-2 font-semibold text-emerald-300">Entry conditions</h3><StrategyRuleNode condition={definition.entry} root={definition.entry} path={[]} label="Entry root" onChange={(entry) => onChange({ ...definition, entry })} /></div>
     <div><h3 className="mb-2 font-semibold text-rose-300">Exit conditions</h3><StrategyRuleNode condition={definition.exit} root={definition.exit} path={[]} label="Exit root" positionConditionsAllowed onChange={(exit) => onChange({ ...definition, exit })} /></div>
+    </>}
   </div>;
   const jsonPanel = <aside className={sideBySide ? "min-w-0 xl:sticky xl:top-4 xl:self-start" : "min-w-0"}><section className="rounded-2xl border border-cyan-900 bg-slate-900 p-4"><div className="mb-2 flex justify-between gap-3"><h3 className="font-semibold">Editable JSON</h3><span className="text-xs text-cyan-300">schema v1</span></div><textarea aria-label="Editable strategy JSON" spellCheck={false} value={json} onChange={(e) => onJsonChange(e.target.value)} className={`${input} min-h-80 resize-y font-mono text-xs leading-5 xl:min-h-[34rem]`} />{jsonError && <p role="alert" className="mt-2 text-xs text-rose-300">{jsonError}</p>}{issues.length > 0 && <div className="mt-3 space-y-1 text-xs text-rose-200">{issues.map((issue, index) => <p key={`${issue.path}-${index}`}><code>{issue.path}</code> — {issue.message}</p>)}</div>}</section></aside>;
   return <div className={sideBySide ? "grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,40%)]" : "min-w-0 space-y-5"}>{form}{jsonPanel}</div>;

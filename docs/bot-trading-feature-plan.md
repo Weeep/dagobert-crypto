@@ -20,7 +20,7 @@ as the implementation.
 | Phase 2: market data | Complete | Steps 0-5 and the external acceptance gate are complete; the Prisma suite and Binance/PostgreSQL smoke test verified idempotent closed-candle ingestion, gap handling, and restart safety. |
 | Phase 3: strategy engine | Complete | Steps 0-9 and the golden acceptance gate are complete; fixed independent indicator references, deterministic decisions, and look-ahead rejection are covered. |
 | Phase 4: backtesting | In progress | Steps 0A-4D and both Step 5 golden suites are implemented; the PostgreSQL golden gate must pass in the target environment before Phase 4 closes. |
-| Phase 5: paper trading | Not started | Bots run against live data without placing exchange orders. |
+| Phase 5: paper trading | Implemented on feature branch; deployment and soak pending | Paper Test UI, owner-scoped API and worker simulate trades from public live data. See [Paper Test](paper-testing.md). |
 | Phase 6: replay UI | Not started | A run can be replayed with decisions and positions on a chart. |
 | Phase 7: Spot test and live trading | Not started | Market orders can be tested and then placed on Binance Spot. |
 | Phase 8: video rendering | Not started | Replays can be rendered in standard and vertical formats. |

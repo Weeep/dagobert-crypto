@@ -113,6 +113,8 @@ function evaluateStrategyCore(
   context: { candles: readonly Candle[]; endIndex?: number; indicatorCache?: HistoricalIndicatorCache },
   evaluator: typeof evaluateCondition,
 ): StrategyEvaluation {
+  if (input.definition.breakoutRetest)
+    throw new StrategyEngineInputError("Use the Paper Test breakout/retest evaluator for this strategy");
   const exit = evaluator(input.definition.exit, context);
   const positionExits = input.position.positions.map((position) => ({
     positionId: position.id,

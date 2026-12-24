@@ -1,3 +1,5 @@
+import { isBreakoutRetestConfig, type BreakoutRetestConfig } from "./BreakoutRetest";
+
 export const STRATEGY_SCHEMA_VERSION = 1 as const;
 export const MAX_STRATEGY_DEPTH = 10;
 export const MAX_STRATEGY_NODES = 100;
@@ -68,6 +70,7 @@ export type StrategyDefinitionV1 = {
   entry: StrategyCondition;
   exit: StrategyCondition;
   entryPolicy?: EntryPolicy;
+  breakoutRetest?: BreakoutRetestConfig;
 };
 
 export type StrategyValidationIssue = { path: string; code: string; message: string };
@@ -95,8 +98,13 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
     issue("$", "TYPE", "strategy definition must be an object");
     return { ok: false, definition: null, issues };
   }
-  const definitionKeys = value.entryPolicy === undefined
-    ? ["schemaVersion", "name", "entry", "exit"] : ["schemaVersion", "name", "entry", "exit", "entryPolicy"];
+  const definitionKeys = ["schemaVersion", "name", "entry", "exit"];
+  if (value.entryPolicy !== undefined) definitionKeys.push("entryPolicy");
+  if (value.breakoutRetest !== undefined) {
+    definitionKeys.push("breakoutRetest");
+    if (!isBreakoutRetestConfig(value.breakoutRetest))
+      issue("$.breakoutRetest", "VALUE", "Expected 0 < stop < entry low ≤ entry high < target, valid time zone, and entry cutoff before exit cutoff");
+  }
   if (!exactKeys(value, definitionKeys))
     issue("$", "PROPERTIES", "strategy definition contains unsupported properties");
   if (value.schemaVersion !== STRATEGY_SCHEMA_VERSION)

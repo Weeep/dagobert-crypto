@@ -1,0 +1,49 @@
+# Paper Test
+Paper Test uses real public Binance Spot prices but simulated USDC, simulated
+fills, and its own database tables. It cannot place Binance orders and does not
+read Binance credentials. It does not write to the legacy Transactions page.
+
+## Run
+1. Apply the repository's Prisma migrations to the intended development or
+   staging database (`npx prisma migrate deploy` in that environment).
+2. Start the regular Dagobert web app and run `npm run paper:worker` as a
+   separately supervised process with the same `DATABASE_URL`. Do not run
+   the worker on an ephemeral request. `npm run paper:worker -- --once`
+   processes one pass and exits.
+3. Add a Spot USDC pair in Config, save a strategy in the strategy builder,
+   then go to **Test → Paper test → New**. Set a name, tracked pair, virtual
+   balance and fee-inclusive spend per trade, maximum open positions, strategy
+   version, and interval. Create and activate the test.
+
+The worker uses only public book quotes and closed candles. It snapshots the
+strategy on creation, uses the observed ask for buys and bid for sales, and
+applies a 0.1% simulated fee and 0.1% adverse slippage by default. Displayed
+unrealized P&L is marked at the latest observed bid before the exit cost.
+Results reflect price sampling and the simulated fill model, not guaranteed
+exchange fills. A temporary data gap blocks entries. Absolute stop, target
+and time exits still work if candles are unavailable but the public quote is
+fresh. When quotes are unavailable, exits wait for a fresh observation.
+
+Deactivate prevents new buys. An open lot is still managed by its strategy,
+and the test becomes inactive after the last lot closes. Archive keeps the
+configuration and trade history, and cannot abandon an open lot.
+
+## Fixed-price breakout and retest
+Choose the **Breakout + retest** template in the strategy editor. Set the
+entry band, a stop, take-profit and local entry/exit cutoffs and timezone.
+Only a closed candle can signal a break. A separate closed candle must retest
+from above and close above the level. A buy never executes outside the band
+after simulated entry slippage. Closed candles before activation cannot arm
+a test. Time-of-day rules reset for each session; an overdue open lot closes
+on the first fresh quote. This fixed-price template uses live quotes and is
+paper-only for now: the existing candle-open backtest rejects it explicitly
+rather than inventing intrabar fills. Ordinary indicator strategies still
+support backtesting.
+
+## Using it from the Dot
+After deploying the feature branch to a reachable environment and starting
+the worker, the owner can sign in privately in the Dot browser. The Dot
+can then use the same authenticated UI as the owner: save the strategy,
+create and activate the paper test, and check its status on the test detail
+page. No Binance credential or live order access is needed for this flow.
+A strategy or paper test is not created by this branch on deployment.

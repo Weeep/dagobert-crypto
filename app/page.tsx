@@ -87,6 +87,12 @@ export default function Home() {
                 <a href="/backtests" className="rounded-xl px-4 py-3 text-left text-sm hover:bg-slate-800">Backtest analysis</a>
               </div>
             </details>
+            <details className="group relative min-w-0">
+              <summary className="cursor-pointer list-none rounded-full bg-blue-500 px-4 py-2 text-sm font-bold hover:bg-cyan-600">Test ▾</summary>
+              <div className="mt-2 flex w-40 flex-col rounded-2xl border border-slate-600 bg-slate-900 p-2 shadow-2xl sm:absolute sm:right-0 sm:z-40">
+                <a href="/paper-tests" className="rounded-xl px-4 py-3 text-left text-sm hover:bg-slate-800">Paper test</a>
+              </div>
+            </details>
             <button
               onClick={logout}
               className="w-12 rounded-full bg-blue-500 px-4 py-2 hover:bg-cyan-600"

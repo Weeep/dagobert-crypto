@@ -113,6 +113,7 @@ model User {
   bots           Bot[]
   strategies     Strategy[]
   tradingWallets TradingWallet[]
+  paperTests     PaperTest[]
 
   @@map("users")
 }
@@ -124,6 +125,7 @@ model Pair {
   transactions           Transaction[]
   groups                 TransactionGroup[]
   importCursors          ImportCursor[]
+  paperTests            PaperTest[]
   bots                   Bot[]
   candles                Candle[]
   candleIngestionCursors CandleIngestionCursor[]
@@ -204,6 +206,7 @@ model StrategyVersion {
   schemaVersion Int      @default(1) @map("schema_version")
   definition    Json
   bots          Bot[]
+  paperTests    PaperTest[]
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@unique([strategyId, version])
@@ -494,4 +497,70 @@ model ImportCursor {
   @@id([pairSymbol, tradeType])
   @@index([lastProcessedEpoch])
   @@map("import_cursors")
+}
+
+enum PaperTestStatus {
+  DRAFT
+  ACTIVE
+  EXIT_ONLY
+  INACTIVE
+  ARCHIVED
+}
+
+enum PaperPositionStatus {
+  OPEN
+  CLOSED
+}
+
+model PaperTest {
+  id                 String          @id @default(uuid()) @db.Uuid
+  userId             String          @map("user_id") @db.Uuid
+  user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  pairSymbol         String          @map("pair_symbol")
+  pair               Pair            @relation(fields: [pairSymbol], references: [symbol], onDelete: Restrict)
+  assignedBudget     Decimal         @map("assigned_budget") @db.Decimal(38, 18)
+  amountPerPosition  Decimal         @map("amount_per_position") @db.Decimal(38, 18)
+  maxOpenPositions   Int             @map("max_open_positions")
+  strategyVersionId  String          @map("strategy_version_id") @db.Uuid
+  strategyVersion    StrategyVersion @relation(fields: [strategyVersionId], references: [id], onDelete: Restrict)
+  strategyDefinition Json            @map("strategy_definition")
+  timeframe          String
+  status             PaperTestStatus @default(DRAFT)
+  cash               Decimal         @db.Decimal(38, 18)
+  feeRate            Decimal         @default(0.001) @map("fee_rate") @db.Decimal(38, 18)
+  slippageRate       Decimal         @default(0.001) @map("slippage_rate") @db.Decimal(38, 18)
+  realizedPnl        Decimal         @default(0) @map("realized_pnl") @db.Decimal(38, 18)
+  lastMarkPrice      Decimal?        @map("last_mark_price") @db.Decimal(38, 18)
+  lastCandleOpenTime DateTime?       @map("last_candle_open_time") @db.Timestamptz(3)
+  workerState        Json?           @map("worker_state")
+  activatedAt        DateTime?       @map("activated_at") @db.Timestamptz(3)
+  archivedAt         DateTime?       @map("archived_at") @db.Timestamptz(3)
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  positions          PaperPosition[]
+
+  @@index([userId, status])
+  @@index([status, pairSymbol, timeframe])
+  @@map("paper_tests")
+}
+
+model PaperPosition {
+  id          String              @id @default(uuid()) @db.Uuid
+  paperTestId String              @map("paper_test_id") @db.Uuid
+  paperTest   PaperTest           @relation(fields: [paperTestId], references: [id], onDelete: Cascade)
+  status      PaperPositionStatus @default(OPEN)
+  openedAt    DateTime            @map("opened_at") @db.Timestamptz(3)
+  closedAt    DateTime?           @map("closed_at") @db.Timestamptz(3)
+  quantity    Decimal             @db.Decimal(38, 18)
+  entryPrice  Decimal             @map("entry_price") @db.Decimal(38, 18)
+  exitPrice   Decimal?            @map("exit_price") @db.Decimal(38, 18)
+  pnl         Decimal?            @db.Decimal(38, 18)
+  entryFee    Decimal             @map("entry_fee") @db.Decimal(38, 18)
+  entryNotional Decimal            @map("entry_notional") @db.Decimal(38, 18)
+  exitReason  String?              @map("exit_reason")
+  exitFee     Decimal?            @map("exit_fee") @db.Decimal(38, 18)
+
+  @@index([paperTestId, status, openedAt])
+  @@map("paper_positions")
 }

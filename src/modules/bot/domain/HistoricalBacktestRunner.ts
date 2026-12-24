@@ -147,6 +147,8 @@ function validateHistoricalInput(input: HistoricalBacktestInput) {
  * being evaluated; only a previously scheduled intent may use the next open.
  */
 function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<HistoricalBacktestProgress, HistoricalBacktestResult> {
+  if (input.definition.breakoutRetest)
+    throw new HistoricalBacktestInputError("Breakout/retest uses executable quotes and is currently supported only in Paper Test");
   const evaluationIndexes = validateHistoricalInput(input);
   const includeFullTimeline = input.includeFullTimeline ?? true;
   const indicatorCache = createHistoricalIndicatorCache(input.candles);
