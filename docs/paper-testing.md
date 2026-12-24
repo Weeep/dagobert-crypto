@@ -32,8 +32,9 @@ configuration and trade history, and cannot abandon an open lot.
 Choose the **Breakout + retest** template in the strategy editor. Set the
 entry band, a stop, take-profit and local entry/exit cutoffs and timezone.
 Only a closed candle can signal a break. A separate closed candle must retest
-from above and close above the level. A buy never executes outside the band
-after simulated entry slippage. Closed candles before activation cannot arm
+from above and close above the level. A buy signal requires the observed ask to be inside the band. The simulated
+market fill can be worse by the configured slippage; the band is a quote filter,
+not a limit-order price guarantee. Closed candles before activation cannot arm
 a test. Time-of-day rules reset for each session; an overdue open lot closes
 on the first fresh quote. This fixed-price template uses live quotes and is
 paper-only for now: the existing candle-open backtest rejects it explicitly

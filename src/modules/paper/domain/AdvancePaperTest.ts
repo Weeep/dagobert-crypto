@@ -1,6 +1,6 @@
 import Big from "big.js";
 import {
-  calculateBacktestMarketPrice, closeSelectedBacktestPositions, fillBacktestEntry, reserveBacktestEntry,
+  closeSelectedBacktestPositions, fillBacktestEntry, reserveBacktestEntry,
   type BacktestExecutionConfig, type BacktestOpenPosition, type BacktestPortfolio,
 } from "@/src/modules/bot/domain/BacktestPortfolio";
 import { applyEntryTriggerPolicy } from "@/src/modules/bot/domain/EntryTriggerPolicy";
@@ -74,13 +74,11 @@ export function advancePaperTest(input: PaperAdvanceInput) {
     if (freshCandle) {
       // A repeated quote may make the same confirmed setup executable, but a
       // fulfilled setup cannot buy again, including after process restart.
-      const effectiveAsk = calculateBacktestMarketPrice("BUY", quote.ask, settings.slippageRate);
       const signal = evaluateBreakoutRetest(config, candles.filter(c =>
-        c.closeTime.getTime() + 1 >= activation), effectiveAsk, quote.observedAt);
+        c.closeTime.getTime() + 1 >= activation), quote.ask, quote.observedAt);
       breakoutSignal = signal.retestCloseTime?.getTime();
       enter = signal.canEnter && breakoutSignal !== undefined && breakoutSignal !== state.lastBreakoutEntry &&
-        (state.lastObservedTarget ?? -Infinity) < (breakoutSignal ?? -Infinity) &&
-        new Big(quote.ask).gte(config.entryLow);
+        (state.lastObservedTarget ?? -Infinity) < (breakoutSignal ?? -Infinity);
       if (!exitIds.length) decision = signal.reason;
     }
   } else if (newCandle) {

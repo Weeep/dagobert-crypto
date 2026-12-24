@@ -37,11 +37,10 @@ test("paper worker fills from live quotes, deduplicates, and exits a deactivated
       status: "ACTIVE", strategyDefinition: definition, strategyVersionId: strategy.versions[0].id,
       activatedAt: new Date("2026-12-24T10:59:00Z"),
     } });
-    let bid = "10.49", ask = "10.5";
+    let bid = "10.5", ask = "10.51";
     const market = { quote: async () => ({ bid, ask, observedAt: clock }), candles: async () => candles };
     const worker = () => new PrismaPaperWorker(prisma, market, undefined, () => clock.getTime());
-    // The raw ask is at the top of the band, but the simulated fill
-    // including adverse slippage would exceed it.
+    // A confirmed setup must still have a current ask inside the band.
     await worker().runOnce();
     assert.equal(await prisma.paperPosition.count({ where: { paperTestId: row.id } }), 0);
     clock = new Date("2026-12-24T11:31:30Z");
