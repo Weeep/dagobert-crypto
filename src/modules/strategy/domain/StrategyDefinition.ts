@@ -1,3 +1,4 @@
+import { isDynamicBreakoutConfig, type DynamicBreakoutConfig } from "./DynamicBreakoutRetest";
 import { isBreakoutRetestConfig, type BreakoutRetestConfig } from "./BreakoutRetest";
 
 export const STRATEGY_SCHEMA_VERSION = 1 as const;
@@ -71,6 +72,7 @@ export type StrategyDefinitionV1 = {
   exit: StrategyCondition;
   entryPolicy?: EntryPolicy;
   breakoutRetest?: BreakoutRetestConfig;
+  dynamicBreakout?: DynamicBreakoutConfig;
 };
 
 export type StrategyValidationIssue = { path: string; code: string; message: string };
@@ -104,6 +106,13 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
     definitionKeys.push("breakoutRetest");
     if (!isBreakoutRetestConfig(value.breakoutRetest))
       issue("$.breakoutRetest", "VALUE", "Expected 0 < stop < entry low ≤ entry high < target, valid time zone, and entry cutoff before exit cutoff");
+  }
+  if (value.dynamicBreakout !== undefined) {
+    definitionKeys.push("dynamicBreakout");
+    if (!isDynamicBreakoutConfig(value.dynamicBreakout))
+      issue("$.dynamicBreakout", "VALUE", "Expected valid candle lengths, positive ATR multiples, entry ATR below target ATR, and valid session cutoffs");
+    if (value.breakoutRetest !== undefined)
+      issue("$.dynamicBreakout", "VALUE", "Only one breakout template may be selected");
   }
   if (!exactKeys(value, definitionKeys))
     issue("$", "PROPERTIES", "strategy definition contains unsupported properties");

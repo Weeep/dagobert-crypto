@@ -7,6 +7,7 @@ import { applyEntryTriggerPolicy } from "@/src/modules/bot/domain/EntryTriggerPo
 import type { Candle } from "@/src/modules/market/domain/Candle";
 import { requiredCandles } from "@/src/modules/strategy/application/EvaluateStrategyForClosedCandleUseCase";
 import { breakoutRetestExit, evaluateBreakoutRetest } from "@/src/modules/strategy/domain/BreakoutRetest";
+import { advanceDynamicSetup, dynamicEntryReason, dynamicExit, type DynamicSetup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import { evaluateStrategy } from "@/src/modules/strategy/domain/StrategyEngine";
 import type { StrategyDefinitionV1 } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { MARKET_INTERVAL_MILLISECONDS, type MarketInterval } from "@/src/shared/domain/MarketInterval";
@@ -14,6 +15,7 @@ import { MARKET_INTERVAL_MILLISECONDS, type MarketInterval } from "@/src/shared/
 export type PaperQuote = { bid: string; ask: string; observedAt: Date };
 export type PaperWorkerState = {
   lastObservedAt?: number; previousEntryMatched?: boolean; lastEntryFillIndex?: number;
+  dynamicSetup?: DynamicSetup | null; dynamicPositionLevels?: Record<string, DynamicSetup>;
   lastBreakoutEntry?: number; lastObservedTarget?: number; lastDecision?: string;
 };
 export type PaperAdvanceInput = {
@@ -60,11 +62,46 @@ export function advancePaperTest(input: PaperAdvanceInput) {
   const canBuy = input.status === "ACTIVE" && portfolio.openPositions.length < input.maxOpenPositions;
   let enter = false;
   let breakoutSignal: number | undefined;
+  let openingLevels: DynamicSetup | null = null;
+  const perPositionReason = new Map<string, string>();
   let decision = freshCandle ? "HOLD" : "WAITING_FOR_CLOSED_CANDLES";
   let exitIds: string[] = [];
   let exitReason = "STRATEGY_EXIT";
 
-  if (definition.breakoutRetest) {
+  if (definition.dynamicBreakout) {
+    const config = definition.dynamicBreakout;
+    const levels = { ...state.dynamicPositionLevels };
+    state.dynamicPositionLevels = levels;
+    for (const p of portfolio.openPositions) {
+      const locked = levels[p.id];
+      const reason = locked && dynamicExit(config, locked, quote.bid, quote.observedAt, new Date(p.openedAt));
+      if (reason) { exitIds.push(p.id); perPositionReason.set(p.id, reason); }
+    }
+
+    let setup = state.dynamicSetup ?? null;
+    if (setup && setup.breakoutAt < activation) setup = null;
+    if (newCandle) {
+      const last = input.lastCandleOpenTime?.getTime();
+      if (last !== undefined && candles[0].openTime.getTime() > last + intervalMs) setup = null;
+      for (let i = 0; i < candles.length; i++) {
+        const c = candles[i];
+        if (c.openTime.getTime() > (last ?? -Infinity) && c.closeTime.getTime() + 1 >= activation)
+          setup = advanceDynamicSetup(config, setup, candles, i);
+      }
+    }
+    if (setup && (observed >= setup.expiresAt || new Big(quote.ask).gte(setup.takeProfit))) setup = null;
+    state.dynamicSetup = setup;
+    if (freshCandle) {
+      decision = dynamicEntryReason(config, setup, quote.observedAt, quote.ask);
+      if (decision === "BREAKOUT_RETEST_CONFIRMED" && setup) {
+        breakoutSignal = setup.breakoutAt;
+        enter = breakoutSignal !== state.lastBreakoutEntry;
+        if (enter) openingLevels = setup;
+        else decision = "SETUP_ALREADY_TRADED";
+      }
+    }
+    if (exitIds.length) decision = perPositionReason.get(exitIds[0]) ?? "STRATEGY_EXIT";
+  } else if (definition.breakoutRetest) {
     const config = definition.breakoutRetest;
     if (new Big(quote.ask).gte(config.takeProfit)) state.lastObservedTarget = observed;
     const reasons = new Map(portfolio.openPositions.map(p => [p.id,
@@ -121,7 +158,10 @@ export function advancePaperTest(input: PaperAdvanceInput) {
       positionIds: exitIds, nextOpen: quote.bid, filledAt: quote.observedAt,
     });
     portfolio = closed.portfolio;
-    exits.push(...closed.positions.map(p => ({ id: p.id, reason: exitReason })));
+    for (const p of closed.positions) {
+      exits.push({ id: p.id, reason: perPositionReason.get(p.id) ?? exitReason });
+      if (state.dynamicPositionLevels) delete state.dynamicPositionLevels[p.id];
+    }
   } else if (enter && canBuy) {
     const reserve = reserveBacktestEntry(portfolio, settings, "paper-entry");
     if (reserve.ok) {
@@ -137,6 +177,7 @@ export function advancePaperTest(input: PaperAdvanceInput) {
         portfolio = { ...fill.portfolio,
           openPositions: [...portfolio.openPositions, position] };
         opened.push(position);
+        if (openingLevels && state.dynamicPositionLevels) state.dynamicPositionLevels[id] = openingLevels;
         if (breakoutSignal !== undefined) state.lastBreakoutEntry = breakoutSignal;
         if (latest !== undefined) state.lastEntryFillIndex = latest / intervalMs;
         decision = "BUY";

@@ -6,6 +6,7 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["schemaVersion", "name", "entry", "exit"],
+  not: { required: ["breakoutRetest", "dynamicBreakout"] },
   properties: {
     schemaVersion: { const: 1 },
     name: { type: "string", minLength: 1, maxLength: 120 },
@@ -23,12 +24,28 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
         timeZone: { type: "string", minLength: 1 },
       },
     },
+    dynamicBreakout: { type: "object", additionalProperties: false,
+      required: ["lookbackCandles", "atrPeriod", "expiryCandles", "entryAtr", "stopAtr", "targetAtr",
+        "entryCutoff", "exitCutoff", "timeZone"],
+      properties: {
+        lookbackCandles: { type: "integer", minimum: 1, maximum: 500 },
+        atrPeriod: { type: "integer", minimum: 1, maximum: 500 },
+        expiryCandles: { type: "integer", minimum: 1, maximum: 100 },
+        entryAtr: { $ref: "#/$defs/atrMultiple" },
+        stopAtr: { $ref: "#/$defs/atrMultiple" },
+        targetAtr: { $ref: "#/$defs/atrMultiple" },
+        entryCutoff: { $ref: "#/$defs/sessionTime" },
+        exitCutoff: { $ref: "#/$defs/sessionTime" },
+        timeZone: { type: "string", minLength: 1 },
+      },
+    },
     entryPolicy: { type: "object", additionalProperties: false, required: ["trigger"], properties: {
       trigger: { enum: ["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE"] },
       cooldownCandles: { type: "integer", minimum: 0 },
     } },
   },
   $defs: {
+    atrMultiple: { type: "string", pattern: "^\\d{1,2}(?:\\.\\d{1,8})?$" },
     price: { type: "string", pattern: "^\\d{1,20}(?:\\.\\d{1,18})?$" },
     sessionTime: { type: "string", pattern: "^(?:[01]\\d|2[0-3]):[0-5]\\d$" },
     condition: { oneOf: [

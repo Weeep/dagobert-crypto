@@ -1,5 +1,8 @@
 import type { Candle } from "@/src/modules/market";
 import Big from "big.js";
+import { advanceDynamicSetup, dynamicEntryReason, dynamicExit, type DynamicSetup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
+import type { ConditionEvaluation } from "@/src/modules/strategy/domain/ConditionEvaluator";
+import type { StrategyPositionContext } from "@/src/modules/strategy/domain/StrategyEngine";
 import {
   createHistoricalIndicatorCache,
   evaluateValidatedHistoricalStrategy,
@@ -86,7 +89,7 @@ export type HistoricalBacktestResult = {
 
 type PendingDecision = { decision?: HistoricalBacktestDecision; decisionCandle?: Candle };
 type PendingExecution =
-  | ({ side: "BUY"; decisionCandleId: string; reservationId: string; positionId: string } & PendingDecision)
+  | ({ side: "BUY"; decisionCandleId: string; reservationId: string; positionId: string; levels?: DynamicSetup } & PendingDecision)
   | ({ side: "SELL"; decisionCandleId: string; positionIds: string[] } & PendingDecision);
 
 export class HistoricalBacktestInputError extends Error {
@@ -152,6 +155,10 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
   const evaluationIndexes = validateHistoricalInput(input);
   const includeFullTimeline = input.includeFullTimeline ?? true;
   const indicatorCache = createHistoricalIndicatorCache(input.candles);
+  const dynamicConfig = input.definition.dynamicBreakout;
+  let setup: DynamicSetup | null = null;
+  let tradedBreakoutAt: number | null = null;
+  const positionLevels = new Map<string, DynamicSetup>();
   const evaluationIndexSet = new Set(evaluationIndexes.map(({ index }) => index));
   const lastEvaluationIndex = evaluationIndexes.at(-1)!.index;
   let portfolio = createBacktestPortfolio(input.execution);
@@ -197,16 +204,32 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
 
     if (pending?.side === "BUY") {
       retainPendingDecision(pending);
-      const result = fillBacktestEntry(portfolio, input.execution, {
-        reservationId: pending.reservationId,
-        positionId: pending.positionId,
-        nextOpen: candle.open,
-        filledAt: candle.openTime,
-      });
-      portfolio = result.portfolio;
-      entryTriggerState = { ...entryTriggerState, lastEntryFillIndex: index };
-      fills.push({ ...result.fill, decisionCandleId: pending.decisionCandleId });
-      event("ENTRY_FILLED", candle, { decisionCandleId: pending.decisionCandleId, fill: result.fill }, candle.openTime);
+      const blocked = pending.levels && dynamicConfig
+        ? dynamicEntryReason(dynamicConfig, pending.levels, candle.openTime, candle.open)
+        : "BREAKOUT_RETEST_CONFIRMED";
+      if (blocked !== "BREAKOUT_RETEST_CONFIRMED") {
+        portfolio = releaseBacktestEntry(portfolio, pending.reservationId);
+        if (pending.decision) {
+          pending.decision.executionOutcome = "ENTRY_REJECTED";
+          pending.decision.executionReason = blocked;
+        }
+        event("ENTRY_REJECTED", candle, { reason: blocked, decisionCandleId: pending.decisionCandleId }, candle.openTime, true);
+      } else {
+        const result = fillBacktestEntry(portfolio, input.execution, {
+          reservationId: pending.reservationId,
+          positionId: pending.positionId,
+          nextOpen: candle.open,
+          filledAt: candle.openTime,
+        });
+        portfolio = result.portfolio;
+        entryTriggerState = { ...entryTriggerState, lastEntryFillIndex: index };
+        fills.push({ ...result.fill, decisionCandleId: pending.decisionCandleId });
+        event("ENTRY_FILLED", candle, { decisionCandleId: pending.decisionCandleId, fill: result.fill }, candle.openTime);
+        if (pending.levels) {
+          positionLevels.set(result.position.id, pending.levels);
+          tradedBreakoutAt = pending.levels.breakoutAt;
+        }
+      }
       pending = null;
     } else if (pending?.side === "SELL") {
       retainPendingDecision(pending);
@@ -216,6 +239,7 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
         filledAt: candle.openTime,
       });
       portfolio = result.portfolio;
+      if (dynamicConfig) for (const p of result.positions) positionLevels.delete(p.id);
       const decisionCandleId = pending.decisionCandleId;
       fills.push(...result.fills.map((fill) => ({ ...fill, decisionCandleId })));
       event("POSITIONS_CLOSED", candle,
@@ -224,28 +248,48 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
       pending = null;
     }
 
-    const evaluation = evaluateValidatedHistoricalStrategy({
-      definition: input.definition,
-      candles: input.candles,
-      candleIndex: index,
-      indicatorCache,
-      evaluatedCandle: candle,
-      position: { hasOpenPositions: portfolio.openPositions.length > 0,
-        openPositionCount: portfolio.openPositions.length,
-        exitFeeRate: input.execution.feeRate,
-        positions: portfolio.openPositions.map((position) => ({
-          id: position.id, entryPrice: position.entryPrice, quantity: position.quantity,
-          entryCost: position.entryNotional, entryFees: position.entryFee,
-          openedAt: position.openedAt,
-        })) },
-    });
+    const position: StrategyPositionContext = { hasOpenPositions: portfolio.openPositions.length > 0,
+      openPositionCount: portfolio.openPositions.length,
+      exitFeeRate: input.execution.feeRate,
+      positions: portfolio.openPositions.map(p => ({
+        id: p.id, entryPrice: p.entryPrice, quantity: p.quantity,
+        entryCost: p.entryNotional, entryFees: p.entryFee, openedAt: p.openedAt,
+      })) };
+    let evaluation: StrategyEvaluation;
+    if (dynamicConfig) {
+      setup = advanceDynamicSetup(dynamicConfig, setup, input.candles, index);
+      const evaluatedAt = new Date(candle.closeTime.getTime() + 1);
+      const signalReason = setup && setup.breakoutAt === tradedBreakoutAt
+        ? "SETUP_ALREADY_TRADED" : dynamicEntryReason(dynamicConfig, setup, evaluatedAt);
+      const signal = signalReason === "BREAKOUT_RETEST_CONFIRMED";
+      const condition = (matched: boolean, reason: string, levels?: DynamicSetup): ConditionEvaluation => ({
+        type: "DYNAMIC_BREAKOUT", matched, reasonCode: reason, explanation: reason, children: [],
+        observedValues: levels ? { ...levels } : {},
+      });
+      const positionExits = portfolio.openPositions.map(p => {
+        const levels = positionLevels.get(p.id);
+        const reason = levels && dynamicExit(dynamicConfig, levels, candle.close, evaluatedAt, new Date(p.openedAt));
+        return { positionId: p.id, evaluation: condition(!!reason, reason ?? "EXIT_NOT_MATCHED", levels) };
+      });
+      const selectedPositionIds = positionExits.filter(p => p.evaluation.matched).map(p => p.positionId);
+      const exit = positionExits.find(p => p.evaluation.matched)?.evaluation ?? condition(false, "EXIT_NOT_MATCHED");
+      evaluation = { action: exit.matched ? "SELL" : signal ? "BUY" : "HOLD",
+        reasonCode: exit.matched ? exit.reasonCode : signalReason, explanation: exit.matched ? exit.explanation : signalReason,
+        policyReasons: [], evaluatedCandleId: candle.id, evaluatedCandleOpenTime: candle.openTime,
+        position, positionExits, selectedPositionIds, exit, entry: condition(signal, signalReason, setup ?? undefined) };
+    } else {
+      evaluation = evaluateValidatedHistoricalStrategy({
+        definition: input.definition, candles: input.candles, candleIndex: index,
+        indicatorCache, evaluatedCandle: candle, position,
+      });
+    }
     let executionOutcome: HistoricalBacktestDecision["executionOutcome"] = "HOLD";
     let executionReason = evaluation.reasonCode;
     let executionEvent: { type: HistoricalBacktestEvent["eventType"]; payload: unknown } | null = null;
     const entryTrigger = applyEntryTriggerPolicy(input.definition.entryPolicy, entryTriggerState,
       evaluation.entry.matched, index);
     entryTriggerState = entryTrigger.state;
-    if (evaluation.action === "BUY" && !entryTrigger.allowed) {
+    if (evaluation.action === "BUY" && !dynamicConfig && !entryTrigger.allowed) {
       executionOutcome = "ENTRY_SUPPRESSED";
       executionReason = entryTrigger.reason;
       executionEvent = { type: "ENTRY_SUPPRESSED", payload: { reason: entryTrigger.reason,
@@ -256,7 +300,7 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
       if (reserved.ok) {
         portfolio = reserved.portfolio;
         pending = { side: "BUY", decisionCandleId: candle.id, reservationId,
-          positionId: `position:${candle.id}` };
+          positionId: `position:${candle.id}`, levels: dynamicConfig ? setup ?? undefined : undefined };
         executionOutcome = "ENTRY_RESERVED";
         executionReason = "ENTRY_RESERVED_FOR_NEXT_OPEN";
         executionEvent = { type: "ENTRY_RESERVED", payload: { reservation: reserved.reservation } };

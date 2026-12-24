@@ -48,3 +48,30 @@ can then use the same authenticated UI as the owner: save the strategy,
 create and activate the paper test, and check its status on the test detail
 page. No Binance credential or live order access is needed for this flow.
 A strategy or paper test is not created by this branch on deployment.
+
+## Dynamic breakout and retest (ATR)
+
+Select **Dynamic breakout and retest (ATR)** in the strategy builder. It is
+usable in Paper Test and historical Backtest. The fixed-price template stays
+available unchanged.
+
+- The breakout level is the maximum high of the prior N closed candles,
+  excluding the breakout candle. Default N is 96 (24 hours on 15m). The
+  evaluated candle must close strictly above that level.
+- The rolling ATR is the arithmetic mean of the last M true ranges (default
+  14), including the breakout candle. Each true range is the greatest of
+  high − low, |high − prior close|, and |low − prior close|. The level and ATR
+  are frozen at breakout. Gaps or missing warm-up candles cannot create a setup.
+- A separate later candle must open at or above the level, touch or cross it
+  with its low, and close above it. A close below the level, a reached target,
+  or expiry invalidates the setup. The template enters at most once per breakout.
+- Entry ranges from the breakout level to level + entry × ATR. The stop is
+  level − stop × ATR; the target is level + target × ATR. Defaults are 0.25×,
+  1× and 2×, respectively. They are starting parameters, not tuned values.
+  Each paper position retains its own frozen stop and target after restart.
+- Paper Test checks the live ask to enter and bid to exit. Historical Backtest
+  does not have historical bid/ask: it checks the next candle open against the
+  entry band and cancels that order if the open is outside the band. Backtest
+  exits are evaluated on closed-candle prices and fill at the next open; it
+  does not infer the order of intrabar stop/target hits. Fees and modeled
+  slippage still apply.

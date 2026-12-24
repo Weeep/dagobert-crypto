@@ -1,3 +1,4 @@
+import { dynamicWarmup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import { randomUUID } from "node:crypto";
 import { calculateBacktestMetrics, runHistoricalBacktestAsync,
   type BacktestMetrics, type HistoricalBacktestResult } from "@/src/modules/bot";
@@ -79,7 +80,9 @@ export async function runWorkbench(input: { userId: string; definition: unknown;
   candles: CandleRepository & ClosedCandleHistoryRepository) {
   const validated = validateStrategyDefinition(input.definition);
   if (!validated.ok) throw new Error(`${validated.issues[0].path}: ${validated.issues[0].message}`);
-  const lookback = Math.max(requiredCandles(validated.definition.entry), requiredCandles(validated.definition.exit));
+  const lookback = validated.definition.dynamicBreakout
+      ? dynamicWarmup(validated.definition.dynamicBreakout) + 1
+      : Math.max(requiredCandles(validated.definition.entry), requiredCandles(validated.definition.exit));
   const resultRows = await Promise.all(input.rows.map(async (row) => {
     const interval = MARKET_INTERVAL_MILLISECONDS[row.timeframe];
     const expectedFirst = new Date(Math.ceil(input.from.getTime() / interval) * interval);

@@ -29,7 +29,7 @@ export function isBreakoutRetestConfig(value: unknown): value is BreakoutRetestC
   return true;
 }
 
-function localTime(at: Date, timeZone: string) {
+export function localTime(at: Date, timeZone: string) {
   const format = new Intl.DateTimeFormat("en-GB", { timeZone, year: "numeric", month: "2-digit",
     day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const parts = Object.fromEntries(format.formatToParts(at).map(({ type, value }) => [type, value]));

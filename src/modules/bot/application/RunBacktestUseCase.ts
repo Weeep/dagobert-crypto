@@ -1,3 +1,4 @@
+import { dynamicWarmup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import { MARKET_INTERVAL_MILLISECONDS, type CandleRepository } from "@/src/modules/market";
 import { requiredCandles, validateStrategyDefinition, type ClosedCandleHistoryRepository,
   type StrategyRepository } from "@/src/modules/strategy";
@@ -24,7 +25,9 @@ export class RunBacktestUseCase {
     if (!version) return { ok: false as const, error: "Strategy version not found", status: 409, result: null };
     const validated = validateStrategyDefinition(version.definition, version.schemaVersion);
     if (!validated.ok) return { ok: false as const, error: "Strategy version is invalid", status: 409, result: null };
-    const lookback = Math.max(requiredCandles(validated.definition.entry), requiredCandles(validated.definition.exit));
+    const lookback = validated.definition.dynamicBreakout
+      ? dynamicWarmup(validated.definition.dynamicBreakout) + 1
+      : Math.max(requiredCandles(validated.definition.entry), requiredCandles(validated.definition.exit));
     const interval = MARKET_INTERVAL_MILLISECONDS[bot.timeframe];
     const totalSlots = Math.floor((range.to.getTime() - range.from.getTime()) / interval) + 1;
     const rangeCandles = [] as Awaited<ReturnType<CandleRepository["findRange"]>>;
