@@ -32,6 +32,9 @@ export default function Home() {
   const ActivePageComponent = pages[activePage];
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "strategies") {
+      setActivePage("Strategies");
+    }
     fetch("/api/auth/protected")
       .then((res) => {
         if (res.ok) {
