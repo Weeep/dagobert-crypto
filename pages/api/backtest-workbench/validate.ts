@@ -23,15 +23,26 @@ export const createWorkbenchValidationHandler = (
     return res.status(400).json({ error: { code: "BAD_REQUEST", message: "Rows and a valid ascending date range are required" } });
 
   const results = await Promise.all(rows.map(async (raw): Promise<object> => {
-    const row = raw as Partial<RequestedRow>;
+    const row = (bodyRecord(raw) ?? {}) as Partial<RequestedRow>;
     const timeframe = row.timeframe;
-    if (typeof row.id !== "string" || typeof row.pairSymbol !== "string" ||
+    if (typeof row.id !== "string" || typeof row.pairSymbol !== "string" || !row.pairSymbol ||
       typeof timeframe !== "string" || !isMarketInterval(timeframe))
       return { id: typeof row.id === "string" ? row.id : "", valid: false, firstCandle: false, lastCandle: false,
         message: "Select a market pair and timeframe." };
     const interval = MARKET_INTERVAL_MILLISECONDS[timeframe];
     const expectedFirst = new Date(Math.ceil(from.getTime() / interval) * interval);
     const expectedLast = new Date(Math.floor(to.getTime() / interval) * interval);
+    if (body?.fullCoverage === true) {
+      const expected = (expectedLast.getTime() - expectedFirst.getTime()) / interval + 1;
+      if (expected < 1 || expected > 40_000 || expectedLast.getTime() + interval > Date.now()) {
+        return { id: row.id, valid: false, missingCandles: 0,
+          message: "Choose a range of up to 40,000 closed candles." };
+      }
+      const range = await candles.findRange(row.pairSymbol, timeframe, expectedFirst, expectedLast);
+      const missingCandles = expected - range.length;
+      return { id: row.id, valid: missingCandles === 0, missingCandles,
+        message: missingCandles ? `${missingCandles} closed candles missing.` : "Candle coverage complete." };
+    }
     const [firstBoundary, lastBoundary] = await Promise.all([
       candles.findRange(row.pairSymbol, timeframe, expectedFirst, expectedFirst),
       expectedFirst.getTime() === expectedLast.getTime()

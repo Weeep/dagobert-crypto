@@ -1,5 +1,6 @@
 "use client";
 
+import { BacktestButton } from "../../components/pageBot/BacktestDialog";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { BacktestAnatomyStrategy } from "@/pages/api/backtests";
@@ -11,6 +12,12 @@ import { StrategyRuleBuilder, parseStrategyJson } from "../../components/pageBot
 import { listStrategyPaperTests, strategyDisplayName, type StrategyPaperTest } from "../../components/pageBot/StrategyPaperTests";
 
 const button = "rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold hover:bg-slate-800 disabled:opacity-50";
+
+async function loadBacktests() {
+  const response = await fetch("/api/backtests", { cache: "no-store" });
+  if (!response.ok) throw new Error("Could not load backtests.");
+  return await response.json() as { strategies: BacktestAnatomyStrategy[] };
+}
 
 export default function StrategyDetails({ id }: { id: string }) {
   const [strategy, setStrategy] = useState<StrategyDto>();
@@ -30,11 +37,7 @@ export default function StrategyDetails({ id }: { id: string }) {
   useEffect(() => {
     let current = true;
     const api = new StrategyApiClient();
-    const backtests = fetch("/api/backtests").then(async (response) => {
-      if (!response.ok) throw new Error("Could not load backtests.");
-      return await response.json() as { strategies: BacktestAnatomyStrategy[] };
-    });
-    Promise.all([api.list(), backtests, listStrategyPaperTests()])
+    Promise.all([api.list(), loadBacktests(), listStrategyPaperTests()])
       .then(([strategies, results, tests]) => {
         if (!current) return;
         const selected = strategies.find((item) => item.id === id);
@@ -119,6 +122,9 @@ export default function StrategyDetails({ id }: { id: string }) {
     hideName: true,
   } : null;
 
+  const editorClass = editing ? "min-w-0" :
+    "min-w-0 [&_input]:border-transparent [&_input]:bg-transparent [&_select]:appearance-none [&_select]:border-transparent [&_select]:bg-transparent [&_textarea]:resize-none [&_textarea]:border-transparent [&_textarea]:bg-transparent [&_button]:hidden";
+
   return (
     <main className="min-h-screen bg-slate-950 p-4 text-slate-100 md:p-8">
       <div className="mx-auto max-w-7xl space-y-6">
@@ -127,7 +133,6 @@ export default function StrategyDetails({ id }: { id: string }) {
           <header className="flex flex-wrap items-start justify-between gap-3">
             <h1 className="min-w-0 break-words text-3xl font-bold">{name}</h1>
             <div className="flex flex-wrap gap-2">
-              <a href="#backtests" className={button}>Backtests</a>
               {latest && (editing ? <>
                 <button type="button" className={button} disabled={saving} onClick={() => setEditing(false)}>Cancel</button>
                 <button type="button" className={button} disabled={saving || Boolean(jsonError)} onClick={() => void save()}>Save new version</button>
@@ -137,16 +142,21 @@ export default function StrategyDetails({ id }: { id: string }) {
                 setSaveError("");
                 setEditing(true);
               }}>Edit</button>)}
+              <BacktestButton strategy={strategy} onSavedRun={() => {
+                void loadBacktests().then(({ strategies }) => setHistory(strategies.find((item) => item.id === id)))
+                  .catch(() => setSaveError("The run was saved. Reload the page to refresh Backtest History."));
+              }} />
+              <a href="#backtests" className={button}>Backtest History</a>
             </div>
           </header>
           {saveError && <p role="alert" className="text-rose-300">{saveError}</p>}
           {builderProps && <>
-            <fieldset disabled={!editing || saving} className="min-w-0">
+            <fieldset disabled={!editing || saving} className={editorClass}>
               <StrategyRuleBuilder {...builderProps} sideBySide />
             </fieldset>
             <section className="min-w-0 space-y-3">
               <h2 className="text-xl font-bold">Compact editor</h2>
-              <fieldset disabled={!editing || saving} className="min-w-0">
+              <fieldset disabled={!editing || saving} className={editorClass}>
                 <StrategyRuleBuilder {...builderProps} hideJson compact />
               </fieldset>
             </section>

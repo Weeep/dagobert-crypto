@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collectNearMisses, getStoredWorkbench, storeWorkbench,
+import { collectNearMisses, getStoredWorkbench, storeWorkbench, workbenchExecution, WORKBENCH_EXECUTION,
   type StoredWorkbench } from "@/src/modules/bot/application/BacktestWorkbench";
 import type { HistoricalBacktestResult } from "@/src/modules/bot";
 import type { ConditionEvaluation, StrategyDefinitionV1 } from "@/src/modules/strategy";
@@ -33,9 +33,19 @@ test("workbench near misses keep structurally different composite conditions sep
 
 test("temporary workbenches are evicted when their retention period expires", async () => {
   const stored = { id: "expiring", userId: "user", definition: {} as StrategyDefinitionV1,
-    from: new Date(), to: new Date(), expiresAt: Date.now() + 10, botIds: new Map(), results: new Map() } satisfies StoredWorkbench;
+    from: new Date(), to: new Date(), expiresAt: Date.now() + 10, execution: WORKBENCH_EXECUTION, botIds: new Map(), results: new Map() } satisfies StoredWorkbench;
   storeWorkbench(stored);
   assert.equal(getStoredWorkbench(stored.id, stored.userId), stored);
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(getStoredWorkbench(stored.id, stored.userId), null);
+});
+
+test("workbench accepts exact custom budgets and keeps legacy defaults and execution costs", () => {
+  assert.deepEqual(workbenchExecution(undefined, undefined), WORKBENCH_EXECUTION);
+  assert.deepEqual(workbenchExecution("60.125", "8"), {
+    assignedBudget: "60.125", amountPerPosition: "8", feeRate: "0.001", slippageRate: "0.001",
+  });
+  assert.throws(() => workbenchExecution("7", "8"), /cannot exceed balance/);
+  assert.throws(() => workbenchExecution("60", "0"), /positive/);
+  assert.throws(() => workbenchExecution("60", undefined), /positive/);
 });

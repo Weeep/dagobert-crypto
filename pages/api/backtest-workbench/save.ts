@@ -17,8 +17,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!(["strategy", "bot", "run"] as unknown[]).includes(kind) || (kind !== "strategy" && !item))
     return res.status(400).json({ error: { message: "A valid save kind and result are required" } });
   try {
-    let strategyId = workbench.strategyId; let strategyVersionId = "";
-    if (strategyId) {
+    let strategyId = workbench.strategyId; let strategyVersionId = workbench.strategyVersionId ?? "";
+    if (strategyId && !strategyVersionId) {
       const existing = await postgresRepositories.strategyRepository.findById(strategyId);
       strategyVersionId = existing?.versions[0]?.id ?? "";
     }
@@ -36,8 +36,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!botId) {
       const createdBot = await tradingBotUseCases.createBot.execute({ userId,
         name: uniqueName(`${summary.pairSymbol} ${summary.timeframe}`, "backtest"), pairSymbol: summary.pairSymbol,
-        timeframe: summary.timeframe, assignedBudget: "55", amountPerPosition: "10", feeRate: "0.001",
-        slippageRate: "0.001", strategyVersionId });
+        timeframe: summary.timeframe, ...workbench.execution, strategyVersionId });
       if (!createdBot.ok) throw new Error(createdBot.error);
       botId = createdBot.bot.id; workbench.botIds.set(resultId, botId);
     }

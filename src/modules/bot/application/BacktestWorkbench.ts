@@ -1,4 +1,5 @@
 import { dynamicWarmup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
+import Big from "big.js";
 import { randomUUID } from "node:crypto";
 import { calculateBacktestMetrics, runHistoricalBacktestAsync,
   type BacktestMetrics, type HistoricalBacktestResult } from "@/src/modules/bot";
@@ -11,12 +12,25 @@ import type { MarketInterval } from "@/src/shared/domain/MarketInterval";
 export const WORKBENCH_EXECUTION = { assignedBudget: "55", amountPerPosition: "10",
   feeRate: "0.001", slippageRate: "0.001" } as const;
 
+type Execution = { assignedBudget: string; amountPerPosition: string; feeRate: string; slippageRate: string };
+
+export function workbenchExecution(balance: unknown, perTrade: unknown): Execution {
+  if (balance === undefined && perTrade === undefined) return WORKBENCH_EXECUTION;
+  const isAmount = (value: unknown): value is string =>
+    typeof value === "string" && /^\d{1,20}(?:\.\d{1,18})?$/.test(value);
+  if (!isAmount(balance) || !isAmount(perTrade) || !new Big(perTrade).gt(0) ||
+    new Big(balance).lt(perTrade)) {
+    throw new Error("Balance and per trade must be positive, and per trade cannot exceed balance.");
+  }
+  return { ...WORKBENCH_EXECUTION, assignedBudget: balance, amountPerPosition: perTrade };
+}
+
 export type WorkbenchNearMiss = { condition: string; count: number };
 export type WorkbenchResult = { id: string; rowId: string; pairSymbol: string; timeframe: MarketInterval;
   metrics: BacktestMetrics; decisions: { BUY: number; SELL: number; HOLD: number }; buyCount: number;
   sellCount: number; openBuyCount: number; nearMisses: WorkbenchNearMiss[]; candleCount: number };
 export type StoredWorkbench = { id: string; userId: string; definition: StrategyDefinitionV1; from: Date; to: Date;
-  expiresAt: number; strategyId?: string; botIds: Map<string, string>;
+  expiresAt: number; strategyId?: string; strategyVersionId?: string; execution: Execution; botIds: Map<string, string>;
   results: Map<string, { summary: WorkbenchResult; runner: HistoricalBacktestResult }> };
 
 const registry = new Map<string, StoredWorkbench>();
@@ -76,8 +90,10 @@ export function collectNearMisses(definition: StrategyDefinitionV1, runner: Hist
 }
 
 export async function runWorkbench(input: { userId: string; definition: unknown; from: Date; to: Date;
+  execution?: Execution; strategyId?: string; strategyVersionId?: string;
   rows: { id: string; pairSymbol: string; timeframe: MarketInterval }[] },
   candles: CandleRepository & ClosedCandleHistoryRepository) {
+  const execution = input.execution ?? WORKBENCH_EXECUTION;
   const validated = validateStrategyDefinition(input.definition);
   if (!validated.ok) throw new Error(`${validated.issues[0].path}: ${validated.issues[0].message}`);
   const lookback = validated.definition.dynamicBreakout
@@ -96,9 +112,9 @@ export async function runWorkbench(input: { userId: string; definition: unknown;
       new Date(expectedFirst.getTime() - interval), lookback);
     const history = [...warmup, ...range];
     const runner = await runHistoricalBacktestAsync({ definition: validated.definition, candles: history,
-      backtestFrom: expectedFirst, backtestTo: expectedLast, execution: WORKBENCH_EXECUTION, includeFullTimeline: true });
+      backtestFrom: expectedFirst, backtestTo: expectedLast, execution, includeFullTimeline: true });
     const summary: WorkbenchResult = { id: randomUUID(), rowId: row.id, pairSymbol: row.pairSymbol,
-      timeframe: row.timeframe, metrics: calculateBacktestMetrics(runner, range, WORKBENCH_EXECUTION),
+      timeframe: row.timeframe, metrics: calculateBacktestMetrics(runner, range, execution),
       decisions: runner.actionCounts, buyCount: runner.fills.filter((fill) => fill.side === "BUY").length,
       sellCount: runner.fills.filter((fill) => fill.side === "SELL").length,
       openBuyCount: runner.portfolio.openPositions.length, nearMisses: collectNearMisses(validated.definition, runner),
@@ -107,6 +123,7 @@ export async function runWorkbench(input: { userId: string; definition: unknown;
   }));
   const stored: StoredWorkbench = { id: randomUUID(), userId: input.userId, definition: validated.definition,
     from: input.from, to: input.to, expiresAt: Date.now() + 60 * 60 * 1000,
+    execution, strategyId: input.strategyId, strategyVersionId: input.strategyVersionId,
     botIds: new Map(),
     results: new Map(resultRows.map((item) => [item.summary.id, item])) };
   storeWorkbench(stored);

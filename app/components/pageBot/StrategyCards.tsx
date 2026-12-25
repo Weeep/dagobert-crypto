@@ -1,5 +1,6 @@
 "use client";
 
+import { BacktestButton } from "./BacktestDialog";
 import Link from "next/link";
 import { listStrategyPaperTests, strategyDisplayName, type StrategyPaperTest } from "./StrategyPaperTests";
 import { useEffect, useState } from "react";
@@ -57,7 +58,7 @@ function StrategyCard({ strategy, stats, paperCount }: { strategy: StrategyDto; 
         </div>
         <div className="flex gap-2">
           <Link href={href} className={`${button} bg-slate-800`}>Details</Link>
-          <button type="button" className={`${button} bg-cyan-700`}>Run</button>
+          <BacktestButton strategy={strategy} />
         </div>
       </footer>
     </article>

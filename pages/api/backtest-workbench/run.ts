@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { authenticatedUserId, bodyRecord } from "@/src/modules/bot/infrastructure/http/botApiHelpers";
-import { runWorkbench } from "@/src/modules/bot/application/BacktestWorkbench";
+import { runWorkbench, workbenchExecution } from "@/src/modules/bot/application/BacktestWorkbench";
 import { isMarketInterval } from "@/src/modules/market";
 import { postgresRepositories } from "@/src/shared/composition/serverUseCases";
 
@@ -22,7 +22,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   });
   if (!parsedRows.length || parsedRows.length !== rows.length)
     return res.status(400).json({ error: { message: "Every row needs a supported pair and timeframe" } });
-  try { return res.status(200).json(await runWorkbench({ userId, definition: body.definition, from, to,
-    rows: parsedRows }, postgresRepositories.candleRepository)); }
+  try {
+    let definition = body.definition;
+    let strategyId: string | undefined;
+    let strategyVersionId: string | undefined;
+    if (typeof body.strategyId === "string" && typeof body.strategyVersionId === "string") {
+      const strategy = await postgresRepositories.strategyRepository.findById(body.strategyId);
+      const version = strategy?.versions.find((item) => item.id === body.strategyVersionId);
+      if (strategy?.userId !== userId || !version) {
+        return res.status(404).json({ error: { message: "Strategy version not found" } });
+      }
+      definition = version.definition;
+      strategyId = strategy.id;
+      strategyVersionId = version.id;
+    }
+    const execution = workbenchExecution(body.balance, body.perTrade);
+    return res.status(200).json(await runWorkbench({ userId, definition, from, to,
+      rows: parsedRows, execution, strategyId, strategyVersionId }, postgresRepositories.candleRepository));
+  }
   catch (error) { return res.status(422).json({ error: { message: error instanceof Error ? error.message : "Backtest failed" } }); }
 }
