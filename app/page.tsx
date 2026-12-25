@@ -11,7 +11,10 @@ import { faRightFromBracket } from "@fortawesome/free-solid-svg-icons";
 import NewBotWorkbench from "./components/pageBot/NewBotWorkbench";
 import StrategiesAndBots from "./components/pageBot/StrategiesAndBots";
 
+import StrategyCards from "./components/pageBot/StrategyCards";
+
 const pages = {
+  Strategies: StrategyCards,
   Transactions: PageTransactions,
   Charts: Charts,
   Config: PageConfig,
@@ -88,9 +91,19 @@ export default function Home() {
               </div>
             </details>
             <details className="group relative min-w-0">
-              <summary className="cursor-pointer list-none rounded-full bg-blue-500 px-4 py-2 text-sm font-bold hover:bg-cyan-600">Test ▾</summary>
+              <summary className={`cursor-pointer list-none rounded-full px-4 py-2 text-sm font-bold ${activePage === "Strategies" ? "bg-cyan-700" : "bg-blue-500 hover:bg-cyan-600"}`}>Automation ▾</summary>
               <div className="mt-2 flex w-40 flex-col rounded-2xl border border-slate-600 bg-slate-900 p-2 shadow-2xl sm:absolute sm:right-0 sm:z-40">
-                <a href="/paper-tests" className="rounded-xl px-4 py-3 text-left text-sm hover:bg-slate-800">Paper test</a>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")?.removeAttribute("open");
+                    setActivePage("Strategies");
+                  }}
+                  className="rounded-xl px-4 py-3 text-left text-sm hover:bg-slate-800"
+                >
+                  Strategies
+                </button>
+                <a href="/paper-tests" className="rounded-xl px-4 py-3 text-left text-sm hover:bg-slate-800">Paper Test</a>
               </div>
             </details>
             <button
