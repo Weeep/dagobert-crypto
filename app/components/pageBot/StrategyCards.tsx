@@ -18,7 +18,7 @@ function IndicatorLabels({ title, names }: { title: string; names: string[] }) {
     <div>
       <dt className="mb-1 text-xs font-semibold text-slate-400">{title}</dt>
       <dd className="flex flex-wrap gap-1">
-        {names.length ? [...new Set(names)].map((name) => (
+        {names.length ? Array.from(new Set(names)).map((name) => (
           <span key={name} className="rounded-md bg-slate-800 px-2 py-1 text-xs text-slate-200">
             {name.replaceAll("_", " ")}
           </span>
