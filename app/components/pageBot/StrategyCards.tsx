@@ -5,11 +5,12 @@ import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
 import type { StrategyCondition } from "@/src/modules/strategy/domain/StrategyDefinition";
 import type { StrategyPerformanceDto } from "@/pages/api/strategies/performance";
 import { StrategyApiClient } from "./StrategyApiClient";
+import { conditionKind } from "./strategyRuleTree";
 
 function indicators(condition: StrategyCondition): string[] {
   if ("all" in condition) return condition.all.flatMap(indicators);
   if ("any" in condition) return condition.any.flatMap(indicators);
-  return [condition.indicator];
+  return [conditionKind(condition)];
 }
 
 function IndicatorLabels({ title, names }: { title: string; names: string[] }) {
