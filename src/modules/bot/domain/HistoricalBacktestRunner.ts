@@ -1,3 +1,4 @@
+import { advanceAtrRetest, atrEntryReady, breakoutRetestRule } from "@/src/modules/strategy/domain/AtrRetestRules";
 import type { Candle } from "@/src/modules/market";
 import Big from "big.js";
 import { advanceDynamicSetup, dynamicEntryReason, dynamicExit, type DynamicSetup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
@@ -156,6 +157,7 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
   const includeFullTimeline = input.includeFullTimeline ?? true;
   const indicatorCache = createHistoricalIndicatorCache(input.candles);
   const dynamicConfig = input.definition.dynamicBreakout;
+  const atrRule = breakoutRetestRule(input.definition.entry)[0];
   let setup: DynamicSetup | null = null;
   let tradedBreakoutAt: number | null = null;
   const positionLevels = new Map<string, DynamicSetup>();
@@ -206,9 +208,11 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
       retainPendingDecision(pending);
       const blocked = pending.levels && dynamicConfig
         ? dynamicEntryReason(dynamicConfig, pending.levels, candle.openTime, candle.open)
-        : "BREAKOUT_RETEST_CONFIRMED";
+        : pending.levels && !atrEntryReady(pending.levels, candle.openTime.getTime(), candle.open)
+          ? "OUTSIDE_ATR_ENTRY_BAND" : "BREAKOUT_RETEST_CONFIRMED";
       if (blocked !== "BREAKOUT_RETEST_CONFIRMED") {
         portfolio = releaseBacktestEntry(portfolio, pending.reservationId);
+        if (atrRule) entryTriggerState = { ...entryTriggerState, previousEntryMatched: false };
         if (pending.decision) {
           pending.decision.executionOutcome = "ENTRY_REJECTED";
           pending.decision.executionReason = blocked;
@@ -239,7 +243,7 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
         filledAt: candle.openTime,
       });
       portfolio = result.portfolio;
-      if (dynamicConfig) for (const p of result.positions) positionLevels.delete(p.id);
+      if (dynamicConfig || atrRule) for (const p of result.positions) positionLevels.delete(p.id);
       const decisionCandleId = pending.decisionCandleId;
       fills.push(...result.fills.map((fill) => ({ ...fill, decisionCandleId })));
       event("POSITIONS_CLOSED", candle,
@@ -254,6 +258,7 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
       positions: portfolio.openPositions.map(p => ({
         id: p.id, entryPrice: p.entryPrice, quantity: p.quantity,
         entryCost: p.entryNotional, entryFees: p.entryFee, openedAt: p.openedAt,
+        atrSetup: atrRule ? positionLevels.get(p.id) : undefined,
       })) };
     let evaluation: StrategyEvaluation;
     if (dynamicConfig) {
@@ -278,9 +283,12 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
         policyReasons: [], evaluatedCandleId: candle.id, evaluatedCandleOpenTime: candle.openTime,
         position, positionExits, selectedPositionIds, exit, entry: condition(signal, signalReason, setup ?? undefined) };
     } else {
+      if (atrRule) setup = advanceAtrRetest(atrRule, setup, input.candles, index);
       evaluation = evaluateValidatedHistoricalStrategy({
         definition: input.definition, candles: input.candles, candleIndex: index,
         indicatorCache, evaluatedCandle: candle, position,
+        atrRetestReady: Boolean(atrRule && setup && setup.breakoutAt !== tradedBreakoutAt &&
+          atrEntryReady(setup, candle.closeTime.getTime() + 1)),
       });
     }
     let executionOutcome: HistoricalBacktestDecision["executionOutcome"] = "HOLD";
@@ -300,7 +308,7 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
       if (reserved.ok) {
         portfolio = reserved.portfolio;
         pending = { side: "BUY", decisionCandleId: candle.id, reservationId,
-          positionId: `position:${candle.id}`, levels: dynamicConfig ? setup ?? undefined : undefined };
+          positionId: `position:${candle.id}`, levels: dynamicConfig || atrRule ? setup ?? undefined : undefined };
         executionOutcome = "ENTRY_RESERVED";
         executionReason = "ENTRY_RESERVED_FOR_NEXT_OPEN";
         executionEvent = { type: "ENTRY_RESERVED", payload: { reservation: reserved.reservation } };

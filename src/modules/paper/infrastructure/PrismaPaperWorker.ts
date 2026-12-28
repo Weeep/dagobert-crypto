@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { Candle } from "@/src/modules/market/domain/Candle";
 import { validateStrategyDefinition } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { isMarketInterval } from "@/src/shared/domain/MarketInterval";
@@ -79,7 +79,7 @@ export class PrismaPaperWorker {
       const state = test.workerState && typeof test.workerState === "object" && !Array.isArray(test.workerState)
         ? test.workerState as PaperWorkerState : {};
       const next = advancePaperTest({
-        status: test.status, settings: config, definition: checked.definition, timeframe: test.timeframe,
+        status: state.pendingStrategyVersionId ? "EXIT_ONLY" : test.status, settings: config, definition: checked.definition, timeframe: test.timeframe,
         activatedAt: test.activatedAt, lastCandleOpenTime: test.lastCandleOpenTime,
         maxOpenPositions: test.maxOpenPositions, candles, quote, state, positionId: randomUUID,
         portfolio: {
@@ -102,9 +102,17 @@ export class PrismaPaperWorker {
           exitPrice: p.exitPrice, exitFee: p.exitFee, pnl: p.realizedPnl,
           exitReason: next.exits.find(exit => exit.id === p.id)?.reason },
       });
+      const pending = state.pendingStrategyVersionId && next.portfolio.openPositions.length === 0
+        ? await tx.strategyVersion.findUnique({ where: { id: state.pendingStrategyVersionId } }) : null;
+      const status = state.pendingStrategyVersionId && test.status === "ACTIVE" ? "ACTIVE" : next.status;
       await tx.paperTest.update({ where: { id }, data: {
-        status: next.status, cash: next.portfolio.cash, realizedPnl: next.portfolio.realizedPnl,
+        status, cash: next.portfolio.cash, realizedPnl: next.portfolio.realizedPnl,
         lastMarkPrice: quote.bid, lastCandleOpenTime: next.lastCandleOpenTime, workerState: next.state,
+        ...(pending ? {
+          strategyVersionId: pending.id, strategyDefinition: pending.definition as Prisma.InputJsonValue,
+          workerState: Prisma.DbNull, lastCandleOpenTime: null,
+          ...(status === "ACTIVE" ? { activatedAt: quote.observedAt } : {}),
+        } : {}),
       } });
       return { paperTestId: id, kind: "paper-fill", opened: next.opened.length, closed: next.exits.length };
     });

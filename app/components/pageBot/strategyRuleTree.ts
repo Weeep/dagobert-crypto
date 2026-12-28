@@ -1,6 +1,6 @@
 import type { StrategyCondition } from "@/src/modules/strategy/domain/StrategyDefinition";
 
-export type ConditionKind = "ALL" | "ANY" | "RSI" | "EMA_DISTANCE" | "EMA_DEVIATION_PCT" | "EMA_CROSS_CONFIRMATION" | "MARKET_REGIME" | "EMA_SLOPE" | "CANDLE_SEQUENCE" | "POSITION_RETURN_PCT" | "TRAILING_RETURN_PCT";
+export type ConditionKind = "ALL" | "ANY" | "RSI" | "EMA_DISTANCE" | "EMA_DEVIATION_PCT" | "EMA_CROSS_CONFIRMATION" | "MARKET_REGIME" | "EMA_SLOPE" | "CANDLE_SEQUENCE" | "POSITION_RETURN_PCT" | "TRAILING_RETURN_PCT" | "BREAKOUT_RETEST_ATR" | "BREAKOUT_ATR_DISTANCE" | "POSITION_RETURN_ATR";
 
 export const CONDITION_KIND_OPTIONS: ReadonlyArray<{ value: ConditionKind; label: string }> = [
   { value: "ALL", label: "All conditions" },
@@ -13,12 +13,15 @@ export const CONDITION_KIND_OPTIONS: ReadonlyArray<{ value: ConditionKind; label
   { value: "EMA_SLOPE", label: "EMA slope %" },
   { value: "CANDLE_SEQUENCE", label: "Candle sequence" },
   { value: "POSITION_RETURN_PCT", label: "Position net return %" },
+  { value: "BREAKOUT_RETEST_ATR", label: "Breakout retest (ATR)" },
+  { value: "BREAKOUT_ATR_DISTANCE", label: "Distance from breakout (ATR)" },
+  { value: "POSITION_RETURN_ATR", label: "Price change from entry (ATR)" },
   { value: "TRAILING_RETURN_PCT", label: "Trailing net return %" },
 ];
 
 export const GROUP_CHILD_KINDS: readonly ConditionKind[] = [
   "RSI", "EMA_DISTANCE", "EMA_DEVIATION_PCT", "EMA_CROSS_CONFIRMATION", "MARKET_REGIME", "EMA_SLOPE", "CANDLE_SEQUENCE",
-  "POSITION_RETURN_PCT", "TRAILING_RETURN_PCT", "ALL", "ANY",
+  "POSITION_RETURN_PCT", "TRAILING_RETURN_PCT", "BREAKOUT_RETEST_ATR", "BREAKOUT_ATR_DISTANCE", "POSITION_RETURN_ATR", "ALL", "ANY",
 ];
 
 export const conditionKind = (condition: StrategyCondition): ConditionKind => {
@@ -41,6 +44,10 @@ export const newCondition = (kind: ConditionKind): StrategyCondition => {
   if (kind === "MARKET_REGIME") return { indicator: "MARKET_REGIME", value: "BULLISH" };
   if (kind === "EMA_SLOPE")
     return { indicator: "EMA_SLOPE", period: 100, lookbackCandles: 12, operator: "GTE", value: 0.3 };
+  if (kind === "BREAKOUT_RETEST_ATR") return { indicator: kind, breakoutLookbackCandles: 96,
+    retestWindowCandles: 6, atrPeriod: 14, entryMinAtrOffset: 0, entryMaxAtrOffset: 0.25 };
+  if (kind === "BREAKOUT_ATR_DISTANCE" || kind === "POSITION_RETURN_ATR")
+    return { indicator: kind, operator: "GTE", value: 2 };
   if (kind === "POSITION_RETURN_PCT")
     return { indicator: "POSITION_RETURN_PCT", operator: "GTE", value: 2 };
   if (kind === "TRAILING_RETURN_PCT")

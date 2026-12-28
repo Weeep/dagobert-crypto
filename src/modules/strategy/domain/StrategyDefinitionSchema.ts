@@ -56,7 +56,7 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
       { $ref: "#/$defs/marketRegime" },
       { $ref: "#/$defs/emaSlope" },
       { $ref: "#/$defs/positionReturnPct" },
-      { $ref: "#/$defs/trailingReturnPct" },
+      { $ref: "#/$defs/trailingReturnPct" }, { $ref: "#/$defs/atrRetest" }, { $ref: "#/$defs/atrExit" },
     ] },
     all: { type: "object", additionalProperties: false, required: ["all"], properties: {
       all: { type: "array", minItems: 1, items: { $ref: "#/$defs/condition" } },
@@ -92,6 +92,21 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
       required: ["indicator", "period", "lookbackCandles", "operator", "value"], properties: {
         indicator: { const: "EMA_SLOPE" }, period: { type: "integer", minimum: 1 },
         lookbackCandles: { type: "integer", minimum: 1 },
+        operator: { enum: ["LT", "LTE", "GT", "GTE"] }, value: { type: "number" },
+      } },
+    atrRetest: { type: "object", additionalProperties: false,
+      required: ["indicator", "breakoutLookbackCandles", "retestWindowCandles", "atrPeriod", "entryMinAtrOffset", "entryMaxAtrOffset"],
+      properties: {
+        indicator: { const: "BREAKOUT_RETEST_ATR" },
+        breakoutLookbackCandles: { type: "integer", minimum: 1, maximum: 500 },
+        retestWindowCandles: { type: "integer", minimum: 1, maximum: 100 },
+        atrPeriod: { type: "integer", minimum: 1, maximum: 500 },
+        entryMinAtrOffset: { type: "number", minimum: 0 },
+        entryMaxAtrOffset: { type: "number", minimum: 0 },
+      } },
+    atrExit: { type: "object", additionalProperties: false, required: ["indicator", "operator", "value"],
+      properties: {
+        indicator: { enum: ["BREAKOUT_ATR_DISTANCE", "POSITION_RETURN_ATR"] },
         operator: { enum: ["LT", "LTE", "GT", "GTE"] }, value: { type: "number" },
       } },
     positionReturnPct: { type: "object", additionalProperties: false,

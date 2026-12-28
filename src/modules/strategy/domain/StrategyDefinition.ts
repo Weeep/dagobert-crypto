@@ -1,3 +1,4 @@
+import { breakoutRetestRule, guaranteesAtrSetup, hasAtrExit } from "./AtrRetestRules";
 import { isDynamicBreakoutConfig, type DynamicBreakoutConfig } from "./DynamicBreakoutRetest";
 import { isBreakoutRetestConfig, type BreakoutRetestConfig } from "./BreakoutRetest";
 
@@ -52,7 +53,22 @@ export type EmaSlopeCondition = {
 export type CandleSequenceCondition = {
   candleSequence: { count: number; direction: "RED" | "GREEN" | "DOJI"; minimumBodyChangePct: number };
 };
+export type AtrRetestCondition = {
+  indicator: "BREAKOUT_RETEST_ATR";
+  breakoutLookbackCandles: number;
+  retestWindowCandles: number;
+  atrPeriod: number;
+  entryMinAtrOffset: number;
+  entryMaxAtrOffset: number;
+};
+
+type AtrComparison = { operator: ComparisonOperator; value: number };
+export type AtrExitCondition = AtrComparison &
+  ({ indicator: "BREAKOUT_ATR_DISTANCE" } | { indicator: "POSITION_RETURN_ATR" });
+
 export type StrategyCondition =
+  | AtrRetestCondition
+  | AtrExitCondition
   | { all: StrategyCondition[] }
   | { any: StrategyCondition[] }
   | RsiCondition
@@ -199,6 +215,23 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
           issue(`${path}.operator`, "UNSUPPORTED_OPERATOR", "EMA_SLOPE supports LT, LTE, GT, and GTE");
         if (typeof candidate.value !== "number" || !Number.isFinite(candidate.value))
           issue(`${path}.value`, "VALUE", "EMA_SLOPE value must be a finite signed percentage");
+      } else if (candidate.indicator === "BREAKOUT_RETEST_ATR") {
+        if (positionConditionsAllowed) issue(path, "ENTRY_ONLY", "BREAKOUT_RETEST_ATR is entry-only");
+        if (!exactKeys(candidate, ["indicator", "breakoutLookbackCandles", "retestWindowCandles", "atrPeriod",
+          "entryMinAtrOffset", "entryMaxAtrOffset"])) issue(path, "PROPERTIES", "Invalid ATR retest fields");
+        for (const [field, max] of [["breakoutLookbackCandles", 500], ["retestWindowCandles", 100], ["atrPeriod", 500]] as const) {
+          if (!positiveInteger(candidate[field]) || Number(candidate[field]) > max)
+            issue(`${path}.${field}`, "VALUE", `Must be an integer from 1 to ${max}`);
+        }
+        if (!nonNegativeNumber(candidate.entryMinAtrOffset) || !nonNegativeNumber(candidate.entryMaxAtrOffset) ||
+            Number(candidate.entryMinAtrOffset) > Number(candidate.entryMaxAtrOffset))
+          issue(path, "VALUE", "Entry ATR offsets must be finite, non-negative and in ascending order");
+      } else if (candidate.indicator === "BREAKOUT_ATR_DISTANCE" || candidate.indicator === "POSITION_RETURN_ATR") {
+        if (!positionConditionsAllowed) issue(path, "EXIT_ONLY", "ATR exits are exit-only");
+        if (!exactKeys(candidate, ["indicator", "operator", "value"]) ||
+            !["LT", "LTE", "GT", "GTE"].includes(candidate.operator as string) ||
+            typeof candidate.value !== "number" || !Number.isFinite(candidate.value))
+          issue(path, "VALUE", "ATR exit requires a valid comparison and a finite number");
       } else if (candidate.indicator === "POSITION_RETURN_PCT") {
         if (!exactKeys(candidate, ["indicator", "operator", "value"]))
           issue(path, "PROPERTIES", "POSITION_RETURN_PCT condition contains unsupported properties");
@@ -244,6 +277,16 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
   };
   condition(value.entry, "$.entry", 1, false);
   condition(value.exit, "$.exit", 1, true);
+  if (issues.length === 0) {
+    const definition = value as StrategyDefinitionV1;
+    const rules = breakoutRetestRule(definition.entry);
+    if (rules.length > 1 || (rules.length && !guaranteesAtrSetup(definition.entry)))
+      issue("$.entry", "ATR_SETUP", "Use one ATR retest condition required by every entry path");
+    if (hasAtrExit(definition.exit) && rules.length !== 1)
+      issue("$.exit", "ATR_SETUP", "ATR exit requires BREAKOUT_RETEST_ATR in entry");
+    if (rules.length && (definition.breakoutRetest || definition.dynamicBreakout))
+      issue("$.entry", "ATR_SETUP", "Choose indicator rules to use BREAKOUT_RETEST_ATR");
+  }
   return issues.length === 0
     ? { ok: true, definition: value as StrategyDefinitionV1, issues: [] }
     : { ok: false, definition: null, issues };

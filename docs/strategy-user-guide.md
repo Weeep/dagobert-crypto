@@ -289,6 +289,56 @@ The condition cannot match until `highestReturnPct >= activationPct`. Once activ
 
 Net return uses the same fee-aware formula as `POSITION_RETURN_PCT`. The maximum is derived per lot from stored closed candles at or after its opening time. No derived trailing state is persisted: a restart reconstructs the same maximum from immutable candle and position history, and a newly opened lot naturally starts with fresh history.
 
+### Breakout retest and ATR exits
+
+`BREAKOUT_RETEST_ATR` is an entry-only condition for Backtest and Paper Test. The
+breakout candle must close above the high of the preceding
+`breakoutLookbackCandles` closed candles. It locks that high and the simple
+average of `atrPeriod` true ranges through the breakout candle. Within the next
+`retestWindowCandles`, a later candle must open at or above the level, touch
+or cross it with its low, and close above it. A close below the level invalidates
+the setup. A confirmed setup can enter once, within the inclusive price band
+from `entryMinAtrOffset` to `entryMaxAtrOffset` above the breakout level, measured
+in locked ATR. Backtest checks the next open and Paper Test checks the ask.
+
+`BREAKOUT_ATR_DISTANCE` measures (close − locked breakout level) / locked ATR.
+`POSITION_RETURN_ATR` measures (close − executed entry price) / locked ATR.
+Both are exit-only and compare a signed ATR multiple with `LT`, `LTE`, `GT` or
+`GTE`. Each lot keeps its own snapshot. Every possible entry path must require
+the same single ATR retest rule. Add filters with `entry.all`. These rules
+have no time cutoffs or timezone. The existing strategy templates remain
+available for previously saved definitions.
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "ATR breakout retest",
+  "entry": {
+    "all": [
+      {
+        "indicator": "BREAKOUT_RETEST_ATR",
+        "breakoutLookbackCandles": 96,
+        "retestWindowCandles": 6,
+        "atrPeriod": 14,
+        "entryMinAtrOffset": 0,
+        "entryMaxAtrOffset": 0.25
+      }
+    ]
+  },
+  "exit": {
+    "any": [
+      { "indicator": "BREAKOUT_ATR_DISTANCE", "operator": "LTE", "value": -1 },
+      { "indicator": "POSITION_RETURN_ATR", "operator": "GTE", "value": 2 }
+    ]
+  }
+}
+```
+
+Saving a new strategy version offers to update existing non-archived paper tests.
+Tests without open lots switch immediately. A test with open lots stops opening
+new lots, closes the existing ones under its old version, and then switches.
+Balances and closed positions are retained.
+
 ### 4.7. `MARKET_REGIME`
 
 Classifies the market from the strict ordering of three fixed EMAs:

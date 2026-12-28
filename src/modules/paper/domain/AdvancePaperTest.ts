@@ -1,3 +1,4 @@
+import { advanceAtrRetest, atrEntryReady, breakoutRetestRule } from "@/src/modules/strategy/domain/AtrRetestRules";
 import Big from "big.js";
 import {
   closeSelectedBacktestPositions, fillBacktestEntry, reserveBacktestEntry,
@@ -14,6 +15,7 @@ import { MARKET_INTERVAL_MILLISECONDS, type MarketInterval } from "@/src/shared/
 
 export type PaperQuote = { bid: string; ask: string; observedAt: Date };
 export type PaperWorkerState = {
+  pendingStrategyVersionId?: string; pendingStrategyVersionNumber?: number;
   lastObservedAt?: number; previousEntryMatched?: boolean; lastEntryFillIndex?: number;
   dynamicSetup?: DynamicSetup | null; dynamicPositionLevels?: Record<string, DynamicSetup>;
   lastBreakoutEntry?: number; lastObservedTarget?: number; lastDecision?: string;
@@ -68,6 +70,7 @@ export function advancePaperTest(input: PaperAdvanceInput) {
   let exitIds: string[] = [];
   let exitReason = "STRATEGY_EXIT";
 
+  const atrRule = breakoutRetestRule(definition.entry)[0];
   if (definition.dynamicBreakout) {
     const config = definition.dynamicBreakout;
     const levels = { ...state.dynamicPositionLevels };
@@ -118,7 +121,23 @@ export function advancePaperTest(input: PaperAdvanceInput) {
         (state.lastObservedTarget ?? -Infinity) < (breakoutSignal ?? -Infinity);
       if (!exitIds.length) decision = signal.reason;
     }
-  } else if (newCandle) {
+  } else if (newCandle || (atrRule && freshCandle)) {
+    let atrReady = false;
+    if (atrRule) {
+      let setup = state.dynamicSetup ?? null;
+      const last = input.lastCandleOpenTime?.getTime();
+      if (setup && (setup.breakoutAt < activation ||
+        (last !== undefined && candles[0].openTime.getTime() > last + intervalMs))) setup = null;
+      for (let i = 0; i < candles.length; i++) {
+        const c = candles[i];
+        if (newCandle && c.openTime.getTime() > (last ?? -Infinity) && c.closeTime.getTime() + 1 >= activation)
+          setup = advanceAtrRetest(atrRule, setup, candles, i);
+      }
+      state.dynamicSetup = setup;
+      atrReady = Boolean(setup && setup.breakoutAt !== state.lastBreakoutEntry &&
+        atrEntryReady(setup, observed, quote.ask));
+      state.dynamicPositionLevels = { ...state.dynamicPositionLevels };
+    }
     const lookback = Math.max(requiredCandles(definition.entry), requiredCandles(definition.exit));
     const trailing = hasTrailingExit(definition.exit);
     const oldest = portfolio.openPositions.reduce((n, p) => Math.min(n, Date.parse(p.openedAt)), Infinity);
@@ -128,13 +147,14 @@ export function advancePaperTest(input: PaperAdvanceInput) {
     const need = Math.max(lookback, lotLookback);
     if (candles.length >= need) {
       const evaluation = evaluateStrategy({
-        definition, candles: candles.slice(-need), evaluatedCandle: candle,
+        definition, candles: candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady,
         position: {
           hasOpenPositions: portfolio.openPositions.length > 0,
           openPositionCount: portfolio.openPositions.length, exitFeeRate: settings.feeRate,
           positions: portfolio.openPositions.map(p => ({
             id: p.id, entryPrice: p.entryPrice, quantity: p.quantity,
             entryCost: p.entryNotional, entryFees: p.entryFee, openedAt: p.openedAt,
+            atrSetup: atrRule ? state.dynamicPositionLevels?.[p.id] : undefined,
           })),
         },
       });
@@ -144,8 +164,12 @@ export function advancePaperTest(input: PaperAdvanceInput) {
       }, evaluation.entry.matched, latest / intervalMs);
       state.previousEntryMatched = trigger.state.previousEntryMatched;
       decision = evaluation.reasonCode;
-      if (evaluation.action === "SELL") exitIds = evaluation.selectedPositionIds;
+      if (newCandle && evaluation.action === "SELL") exitIds = evaluation.selectedPositionIds;
       enter = evaluation.action === "BUY" && trigger.allowed && candle.closeTime.getTime() + 1 >= activation;
+      if (enter && atrRule && state.dynamicSetup) {
+        openingLevels = state.dynamicSetup;
+        breakoutSignal = openingLevels.breakoutAt;
+      }
       if (evaluation.action === "BUY" && !trigger.allowed) decision = trigger.reason;
     } else {
       decision = "INSUFFICIENT_CANDLE_HISTORY";

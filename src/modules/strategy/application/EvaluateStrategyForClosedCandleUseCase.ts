@@ -19,6 +19,9 @@ export function requiredCandles(condition: StrategyCondition): number {
   if ("all" in condition) return Math.max(...condition.all.map(requiredCandles));
   if ("any" in condition) return Math.max(...condition.any.map(requiredCandles));
   if ("candleSequence" in condition) return condition.candleSequence.count;
+  if (condition.indicator === "BREAKOUT_RETEST_ATR")
+    return Math.max(condition.breakoutLookbackCandles, condition.atrPeriod) + 1;
+  if (condition.indicator === "BREAKOUT_ATR_DISTANCE" || condition.indicator === "POSITION_RETURN_ATR") return 1;
   if (condition.indicator === "POSITION_RETURN_PCT" || condition.indicator === "TRAILING_RETURN_PCT") return 1;
   if (condition.indicator === "EMA_CROSS_CONFIRMATION")
     return condition.period + condition.confirmationCandles;

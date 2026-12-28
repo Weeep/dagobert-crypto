@@ -18,6 +18,11 @@ type Props = {
 export function StrategyRuleNode({ condition, root, path, label, onChange, removable = false,
   positionConditionsAllowed = false }: Props) {
   const kind = conditionKind(condition);
+  const allowed = (kind: ConditionKind) => {
+    if (kind === "BREAKOUT_RETEST_ATR") return !positionConditionsAllowed;
+    return positionConditionsAllowed ||
+      !["POSITION_RETURN_PCT", "TRAILING_RETURN_PCT", "BREAKOUT_ATR_DISTANCE", "POSITION_RETURN_ATR"].includes(kind);
+  };
   const replace = (value: StrategyCondition) => onChange(replaceCondition(root, path, value));
   const groupChildren = "all" in condition ? condition.all : "any" in condition ? condition.any : null;
 
@@ -27,8 +32,7 @@ export function StrategyRuleNode({ condition, root, path, label, onChange, remov
         <span className="min-w-20 text-xs font-semibold uppercase tracking-widest text-cyan-300">{label}</span>
         <select aria-label={`${label} rule type`} className={inputClass} value={kind}
           onChange={(event) => replace(newCondition(event.target.value as ConditionKind))}>
-          {CONDITION_KIND_OPTIONS.filter((item) => positionConditionsAllowed ||
-            !["POSITION_RETURN_PCT", "TRAILING_RETURN_PCT"].includes(item.value))
+          {CONDITION_KIND_OPTIONS.filter((item) => allowed(item.value))
             .map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select>
         {removable && <button type="button" className="ml-auto rounded-lg border border-rose-700 px-3 py-2 text-xs text-rose-200 hover:bg-rose-950"
@@ -42,8 +46,7 @@ export function StrategyRuleNode({ condition, root, path, label, onChange, remov
           positionConditionsAllowed={positionConditionsAllowed} />)}
         <div className="flex flex-wrap gap-2 pt-1">
           {GROUP_CHILD_KINDS
-            .filter((childKind) => positionConditionsAllowed ||
-              !["POSITION_RETURN_PCT", "TRAILING_RETURN_PCT"].includes(childKind)).map((childKind) =>
+            .filter(allowed).map((childKind) =>
             <button type="button" key={childKind}
               className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs text-slate-200 hover:border-cyan-500 hover:text-cyan-200"
               onClick={() => onChange(appendCondition(root, path, newCondition(childKind)))}>
@@ -140,6 +143,32 @@ export function StrategyRuleNode({ condition, root, path, label, onChange, remov
           <p className="text-xs text-slate-500 sm:col-span-4">Signed EMA percentage change over the selected candle lookback. Positive values mean the EMA rose.</p>
         </div>}
 
+      {"indicator" in condition && condition.indicator === "BREAKOUT_RETEST_ATR" &&
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {([
+            ["breakoutLookbackCandles", "Breakout lookback candles", 1, 500],
+            ["retestWindowCandles", "Retest window candles", 1, 100],
+            ["atrPeriod", "ATR period", 1, 500],
+            ["entryMinAtrOffset", "Minimum entry offset (ATR)", 0, undefined],
+            ["entryMaxAtrOffset", "Maximum entry offset (ATR)", 0, undefined],
+          ] as const).map(([field, title, min, max]) => <label key={field} className="grid gap-1 text-sm">
+            {title}<input type="number" className={inputClass} value={condition[field]} min={min} max={max}
+              step={max ? 1 : "any"} onChange={(event) => replace({ ...condition, [field]: Number(event.target.value) })} />
+          </label>)}
+        </div>}
+      {"indicator" in condition && (condition.indicator === "BREAKOUT_ATR_DISTANCE" || condition.indicator === "POSITION_RETURN_ATR") &&
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-sm">Operator
+            <select className={inputClass} value={condition.operator}
+              onChange={(event) => replace({ ...condition, operator: event.target.value as typeof condition.operator })}>
+              {["LT", "LTE", "GT", "GTE"].map((operator) => <option key={operator}>{operator}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">Distance (ATR)
+            <input type="number" step="any" className={inputClass} value={condition.value}
+              onChange={(event) => replace({ ...condition, value: Number(event.target.value) })} />
+          </label>
+        </div>}
       {"indicator" in condition && condition.indicator === "POSITION_RETURN_PCT" &&
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <Field label="Operator"><select className={inputClass} value={condition.operator}

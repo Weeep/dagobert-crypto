@@ -90,3 +90,44 @@ test("paper uses current ask, persists levels, and exits on bid even when closed
   assert.equal(exited.status, "INACTIVE");
   assert.deepEqual(exited.state.dynamicPositionLevels, {});
 });
+
+const atrRules: StrategyDefinitionV1 = {
+  schemaVersion: 1, name: "ATR rules",
+  entry: { all: [{ indicator: "BREAKOUT_RETEST_ATR", breakoutLookbackCandles: 2,
+    retestWindowCandles: 2, atrPeriod: 2, entryMinAtrOffset: 0.1, entryMaxAtrOffset: 0.25 }] },
+  exit: { indicator: "BREAKOUT_ATR_DISTANCE", operator: "GTE", value: 2 },
+};
+
+test("ATR exits need an unambiguous entry setup", () => {
+  assert.equal(validateStrategyDefinition(atrRules).ok, true);
+  assert.equal(validateStrategyDefinition({ ...atrRules, entry: rule }).ok, false);
+  assert.equal(validateStrategyDefinition({ ...atrRules, entry: { any: [atrRules.entry, rule] } }).ok, false);
+  assert.equal(validateStrategyDefinition({ ...atrRules, exit: atrRules.entry }).ok, false);
+});
+
+test("ATR rule works as a composable historical entry and keeps breakout and fill references distinct", () => {
+  const candles = [...history.slice(0, 4), { ...history[4], close: "107.25" }, history[5]];
+  const run = (def: StrategyDefinitionV1) => runHistoricalBacktest({
+    definition: def, execution, candles, backtestFrom: at(2), backtestTo: at(5),
+  });
+  assert.deepEqual(run(atrRules).fills.map(({ side, price }) => [side, price]), [["BUY", "100.5"], ["SELL", "108"]]);
+  assert.deepEqual(run({ ...atrRules, exit: { indicator: "POSITION_RETURN_ATR", operator: "GTE", value: 2 } })
+    .fills.map(({ side }) => side), ["BUY"]);
+});
+
+test("paper ATR entry waits for an executable quote, and persists the matched setup per lot", () => {
+  const base: PaperAdvanceInput = {
+    definition: atrRules, status: "ACTIVE", settings: execution, maxOpenPositions: 2, timeframe: "15m",
+    activatedAt: at(2), lastCandleOpenTime: null, portfolio: createBacktestPortfolio(execution), state: {},
+    candles: history.slice(0, 4), quote: { bid: "100.9", ask: "101", observedAt: at(4) }, positionId: () => "lot",
+  };
+  const skipped = advancePaperTest(base);
+  assert.ok(skipped.processed);
+  assert.equal(skipped.opened.length, 0);
+  const bought = advancePaperTest({ ...base, state: skipped.state, lastCandleOpenTime: skipped.lastCandleOpenTime,
+    quote: { bid: "100.4", ask: "100.5", observedAt: new Date(at(4).getTime() + 5000) } });
+  assert.ok(bought.processed);
+  assert.equal(bought.opened[0].entryPrice, "100.5");
+  assert.equal(bought.state.dynamicPositionLevels?.lot.breakoutLevel, "100");
+  assert.equal(bought.state.dynamicPositionLevels?.lot.atr, "3.5");
+});

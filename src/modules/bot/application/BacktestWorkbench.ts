@@ -69,6 +69,9 @@ const conditionLabel = (condition: StrategyCondition, evaluation: ConditionEvalu
     if (condition.indicator === "POSITION_RETURN_PCT") return `POSITION_RETURN ${condition.operator} ${condition.value}%`;
     if (condition.indicator === "TRAILING_RETURN_PCT")
       return `TRAILING_RETURN ${condition.activationPct}% / ${condition.trailingDistancePct}%`;
+    if (condition.indicator === "BREAKOUT_RETEST_ATR") return condition.indicator;
+    if (condition.indicator === "BREAKOUT_ATR_DISTANCE" || condition.indicator === "POSITION_RETURN_ATR")
+      return `${condition.indicator} ${condition.operator} ${condition.value}`;
     return `${condition.indicator}(${condition.period}) ${condition.operator} ${condition.value}`;
   }
   return evaluation.type;

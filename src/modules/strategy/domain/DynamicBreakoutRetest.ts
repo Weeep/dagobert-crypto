@@ -32,9 +32,9 @@ export function isDynamicBreakoutConfig(value: unknown): value is DynamicBreakou
 }
 
 export type DynamicSetup = Pick<BreakoutRetestConfig, "entryLow" | "entryHigh" | "stopLoss" | "takeProfit"> & {
-  breakoutAt: number; retestAt: number | null; expiresAt: number; atr: string;
+  breakoutLevel?: string; breakoutAt: number; retestAt: number | null; expiresAt: number; atr: string;
 };
-export const dynamicWarmup = (c: DynamicBreakoutConfig) => Math.max(c.lookbackCandles, c.atrPeriod);
+export const dynamicWarmup = (c: Pick<DynamicBreakoutConfig, "lookbackCandles" | "atrPeriod">) => Math.max(c.lookbackCandles, c.atrPeriod);
 
 /** Simple rolling ATR: N true ranges incl. the evaluated candle, each with a previous close. */
 function atr(history: readonly Candle[], index: number, period: number): Big {
@@ -51,7 +51,10 @@ function atr(history: readonly Candle[], index: number, period: number): Big {
 }
 
 /** One closed candle, using its strictly historical prefix. Never reads index + 1. */
-export function advanceDynamicSetup(config: DynamicBreakoutConfig, setup: DynamicSetup | null,
+type SetupParameters = Pick<DynamicBreakoutConfig, "lookbackCandles" | "atrPeriod" | "expiryCandles" | "entryAtr"> &
+  Partial<Pick<DynamicBreakoutConfig, "stopAtr" | "targetAtr">> & { entryMinAtr?: number };
+
+export function advanceDynamicSetup(config: SetupParameters, setup: DynamicSetup | null,
   history: readonly Candle[], index: number): DynamicSetup | null {
   const candle = history[index];
   if (!candle?.isClosed) return setup;
@@ -65,9 +68,10 @@ export function advanceDynamicSetup(config: DynamicBreakoutConfig, setup: Dynami
 
   const close = new Big(candle.close);
   const high = new Big(candle.high);
-  if (setup && time < setup.expiresAt && !close.lt(setup.entryLow) && !high.gte(setup.takeProfit)) {
-    if (setup.retestAt === null && time > setup.breakoutAt && new Big(candle.open).gte(setup.entryLow) &&
-        new Big(candle.low).lte(setup.entryLow) && close.gt(setup.entryLow))
+  const reference = setup?.breakoutLevel ?? setup?.entryLow;
+  if (setup && reference && time < setup.expiresAt && !close.lt(reference) && (config.targetAtr === undefined || !high.gte(setup.takeProfit))) {
+    if (setup.retestAt === null && time > setup.breakoutAt && new Big(candle.open).gte(reference) &&
+        new Big(candle.low).lte(reference) && close.gt(reference))
       return { ...setup, retestAt: time };
     return setup;
   }
@@ -77,11 +81,11 @@ export function advanceDynamicSetup(config: DynamicBreakoutConfig, setup: Dynami
   if (!close.gt(level)) return null;
   const range = atr(history, index, config.atrPeriod);
   if (!range.gt(0)) return null;
-  const stop = level.minus(range.times(config.stopAtr));
-  const target = level.plus(range.times(config.targetAtr));
-  if (!stop.gt(0) || high.gte(target)) return null;
+  const stop = level.minus(range.times(config.stopAtr ?? 0));
+  const target = level.plus(range.times(config.targetAtr ?? 0));
+  if (!stop.gt(0) || (config.targetAtr !== undefined && high.gte(target))) return null;
   // Allow the Nth subsequent candle and its following open, then expire.
-  return { entryLow: level.toString(), entryHigh: level.plus(range.times(config.entryAtr)).toString(),
+  return { ...(config.entryMinAtr === undefined ? {} : { breakoutLevel: level.toString() }), entryLow: level.plus(range.times(config.entryMinAtr ?? 0)).toString(), entryHigh: level.plus(range.times(config.entryAtr)).toString(),
     stopLoss: stop.toString(), takeProfit: target.toString(), atr: range.toString(),
     breakoutAt: time, retestAt: null, expiresAt: time + (config.expiryCandles + 1) * step };
 }

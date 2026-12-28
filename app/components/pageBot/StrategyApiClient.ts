@@ -43,9 +43,26 @@ export class StrategyApiClient {
   }
 
   async addVersion(strategyId: string, definition: StrategyDefinitionV1) {
-    return (await this.request<{ version: StrategyVersionDto }>(`/api/strategies/${encodeURIComponent(strategyId)}/versions`, {
+    const strategies = await this.list();
+    const previousIds = new Set(strategies.find((strategy) => strategy.id === strategyId)?.versions.map((version) => version.id));
+    const { tests } = await this.request<{ tests: { strategyVersionId: string; status: string }[] }>("/api/paper-tests");
+    const count = tests.filter((test) => test.status !== "ARCHIVED" && previousIds.has(test.strategyVersionId)).length;
+    const updateTests = count > 0 && window.confirm(
+      `Update the strategy in ${count} paper tests? Tests with open positions switch after those positions close under the old rules.`,
+    );
+    const { version } = await this.request<{ version: StrategyVersionDto }>(`/api/strategies/${encodeURIComponent(strategyId)}/versions`, {
       method: "POST", body: JSON.stringify({ schemaVersion: 1, definition }),
-    })).version;
+    });
+    if (updateTests) {
+      try {
+        await this.request(`/api/strategies/${encodeURIComponent(strategyId)}/paper-tests`, {
+          method: "POST", body: JSON.stringify({ versionId: version.id }),
+        });
+      } catch {
+        window.alert("The new strategy version was saved, but updating the paper tests failed.");
+      }
+    }
+    return version;
   }
 
   async update(strategyId: string, patch: { name?: string; description?: string; archived?: boolean }) {

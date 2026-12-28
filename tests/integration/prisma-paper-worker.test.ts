@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Candle } from "@/src/modules/market/domain/Candle";
 
-test("paper worker fills from live quotes, deduplicates, and exits a deactivated lot", {
+for (const upgrade of [false, true]) test(upgrade
+  ? "paper worker preserves the old version until the last open lot closes and resumes the active test"
+  : "paper worker fills from live quotes, deduplicates, and exits a deactivated lot", {
   skip: !process.env.DATABASE_URL,
 }, async () => {
   const { prisma } = await import("@/src/shared/infrastructure/prisma/prisma");
@@ -59,12 +61,29 @@ test("paper worker fills from live quotes, deduplicates, and exits a deactivated
     await worker().runOnce();
     assert.equal(await prisma.paperPosition.count({ where: { paperTestId: row.id } }), 1);
 
-    await prisma.paperTest.update({ where: { id: row.id }, data: { status: "EXIT_ONLY" } });
+    const nextVersion = upgrade ? await prisma.strategyVersion.create({ data: {
+      strategyId: strategy.id, version: 2, definition: { ...definition, breakoutRetest: {
+        ...definition.breakoutRetest, takeProfit: "20",
+      } },
+    } }) : null;
+    if (nextVersion) {
+      await prisma.paperTest.update({ where: { id: row.id }, data: {
+        workerState: { ...(saved.workerState as object), pendingStrategyVersionId: nextVersion.id,
+          pendingStrategyVersionNumber: nextVersion.version },
+      } });
+      clock = new Date("2026-12-24T11:32:30Z");
+      await worker().runOnce();
+      const waiting = await prisma.paperTest.findUniqueOrThrow({ where: { id: row.id } });
+      assert.equal(waiting.status, "ACTIVE");
+      assert.equal(waiting.strategyVersionId, strategy.versions[0].id);
+    } else await prisma.paperTest.update({ where: { id: row.id }, data: { status: "EXIT_ONLY" } });
     clock = new Date("2026-12-24T11:33:00Z");
     bid = "13.05"; ask = "13.06";
     await worker().runOnce();
     saved = await prisma.paperTest.findUniqueOrThrow({ where: { id: row.id }, include: { positions: true } });
-    assert.equal(saved.status, "INACTIVE");
+    assert.equal(saved.status, upgrade ? "ACTIVE" : "INACTIVE");
+    assert.equal(saved.strategyVersionId, nextVersion?.id ?? strategy.versions[0].id);
+    if (nextVersion) assert.deepEqual(saved.strategyDefinition, nextVersion.definition);
     assert.equal(saved.positions.length, 1);
     assert.equal(saved.positions[0].exitReason, "TAKE_PROFIT");
     assert.equal(saved.positions[0].status, "CLOSED");

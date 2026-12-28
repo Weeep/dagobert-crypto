@@ -11,7 +11,7 @@ import type { StrategyPositionLotContext } from "./StrategyEngine";
 
 export type ConditionObservedValues = Record<string, string | number | boolean | null | string[]>;
 export type ConditionEvaluation = {
-  type: "DYNAMIC_BREAKOUT" | "ALL" | "ANY" | "RSI" | "EMA_DISTANCE" | "EMA_DEVIATION_PCT" | "EMA_CROSS_CONFIRMATION" | "MARKET_REGIME" | "EMA_SLOPE" | "CANDLE_SEQUENCE" | "POSITION_RETURN_PCT" | "TRAILING_RETURN_PCT";
+  type: "BREAKOUT_RETEST_ATR" | "BREAKOUT_ATR_DISTANCE" | "POSITION_RETURN_ATR" | "DYNAMIC_BREAKOUT" | "ALL" | "ANY" | "RSI" | "EMA_DISTANCE" | "EMA_DEVIATION_PCT" | "EMA_CROSS_CONFIRMATION" | "MARKET_REGIME" | "EMA_SLOPE" | "CANDLE_SEQUENCE" | "POSITION_RETURN_PCT" | "TRAILING_RETURN_PCT";
   matched: boolean;
   reasonCode: string;
   explanation: string;
@@ -26,6 +26,7 @@ export type ConditionEvaluationContext = {
   indicatorCache?: HistoricalIndicatorCache;
   position?: StrategyPositionLotContext;
   exitFeeRate?: string;
+  atrRetestReady?: boolean;
 };
 
 const endIndex = (context: ConditionEvaluationContext) => context.endIndex ?? context.candles.length - 1;
@@ -122,6 +123,26 @@ function evaluateNode(
     };
   }
 
+  if ("indicator" in condition && condition.indicator === "BREAKOUT_RETEST_ATR") {
+    const matched = context.atrRetestReady === true;
+    return { type: condition.indicator, matched, reasonCode: matched ? "ATR_RETEST_CONFIRMED" : "WAITING_FOR_ATR_RETEST",
+      explanation: matched ? "Breakout retest confirmed" : "Waiting for an eligible breakout retest",
+      observedValues: {}, children: [] };
+  }
+  if ("indicator" in condition &&
+      (condition.indicator === "BREAKOUT_ATR_DISTANCE" || condition.indicator === "POSITION_RETURN_ATR")) {
+    const lot = context.position;
+    const setup = lot?.atrSetup;
+    const reference = condition.indicator === "POSITION_RETURN_ATR" ? lot?.entryPrice : setup?.breakoutLevel;
+    const observed = setup && reference
+      ? new Big(latestCandle(context).close).minus(reference).div(setup.atr).toString() : null;
+    const matched = observed !== null && compare(observed, condition.value, condition.operator);
+    return { type: condition.indicator, matched, reasonCode: matched ? "ATR_EXIT_MATCHED" :
+      observed === null ? "ATR_SETUP_UNAVAILABLE" : "ATR_EXIT_NOT_MATCHED",
+      explanation: observed === null ? "A position with a locked ATR is required" : `ATR distance: ${observed}`,
+      observedValues: { observed, reference: reference ?? null, atr: setup?.atr ?? null,
+        operator: condition.operator, threshold: condition.value }, children: [] };
+  }
   if ("indicator" in condition && condition.indicator === "POSITION_RETURN_PCT") {
     if (!context.position || context.exitFeeRate === undefined) return {
       type: "POSITION_RETURN_PCT", matched: false, reasonCode: "POSITION_CONTEXT_REQUIRED",

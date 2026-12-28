@@ -1,3 +1,4 @@
+import type { DynamicSetup } from "./DynamicBreakoutRetest";
 import type { Candle } from "@/src/modules/market";
 import Big from "big.js";
 import { evaluateCondition, evaluateValidatedCondition, type ConditionEvaluation } from "./ConditionEvaluator";
@@ -12,6 +13,7 @@ export type StrategyPositionLotContext = {
   entryCost: string;
   entryFees: string;
   openedAt: string | null;
+  atrSetup?: DynamicSetup;
 };
 export type StrategyPositionContext = {
   hasOpenPositions: boolean;
@@ -21,6 +23,7 @@ export type StrategyPositionContext = {
 };
 export type StrategyEngineInput = {
   definition: StrategyDefinitionV1;
+  atrRetestReady?: boolean;
   candles: readonly Candle[];
   evaluatedCandle: Candle;
   position: StrategyPositionContext;
@@ -125,7 +128,7 @@ function evaluateStrategyCore(
   const selectedPositionIds = positionExits
     .filter(({ evaluation }) => evaluation.matched)
     .map(({ positionId }) => positionId);
-  const entry = evaluator(input.definition.entry, context);
+  const entry = evaluator(input.definition.entry, { ...context, atrRetestReady: input.atrRetestReady });
   const policyReasons: string[] = [];
 
   let action: StrategyAction;
