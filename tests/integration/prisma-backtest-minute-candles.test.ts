@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { processBacktestCandleUpdate } from "@/src/modules/market/backtest/updateMinuteCandles";
+import { validateMinuteCoverage } from "@/src/modules/market/backtest/validateMinuteCoverage";
 import { backtestCandleWindow, MINUTE_MS } from "@/src/modules/market/backtest/retention";
 
 test("backtest retention uses calendar years and excludes the live minute", () => {
@@ -15,7 +16,7 @@ test("backtest candle worker fills only missing minutes and prunes the selected 
 }, async () => {
   const { prisma } = await import("@/src/shared/infrastructure/prisma/prisma");
   const pairSymbol = `QA${randomUUID().slice(0, 8).toUpperCase()}USDC`;
-  const start = Date.parse("2026-12-29T09:00:00Z");
+  const start = Date.UTC(2026, 0, 1, 0, 0);
   const minute = (offset: number) => new Date(start + offset * MINUTE_MS);
   const candle = (offset: number) => ({ pairSymbol, openTime: minute(offset), open: "10", high: "11",
     low: "9", close: "10", volume: "100", quoteVolume: "1000", trades: 1 });
@@ -45,6 +46,13 @@ test("backtest candle worker fills only missing minutes and prunes the selected 
     assert.deepEqual(requested, [[+minute(1), +minute(2)], [+minute(3), +minute(4)]]);
     assert.equal(await prisma.backtestMinuteCandle.count({ where: { pairSymbol, openTime: { lt: minute(0) } } }), 0);
 
+    // Both endpoints can be present while an interior minute is missing.
+    await prisma.backtestMinuteCandle.delete({ where: { pairSymbol_openTime: { pairSymbol, openTime: minute(1) } } });
+    const partial = await validateMinuteCoverage([pairSymbol], minute(0), minute(2), prisma);
+    assert.equal(partial.get(pairSymbol)?.valid, false);
+    assert.equal(partial.get(pairSymbol)?.missingCandles, 1);
+    await prisma.backtestMinuteCandle.create({ data: candle(1) });
+
     complete = true;
     requested.length = 0;
     await prisma.backtestCandleUpdate.update({ where: { pairSymbol }, data: { status: "QUEUED" } });
@@ -55,6 +63,11 @@ test("backtest candle worker fills only missing minutes and prunes the selected 
     assert.equal(+status.coveredFrom!, +minute(0));
     assert.equal(+status.coveredTo!, +minute(3));
     assert.deepEqual(requested, [[+minute(3), +minute(4)]]);
+    assert.equal((await validateMinuteCoverage([pairSymbol], minute(0), minute(3), prisma)).get(pairSymbol)?.valid, true);
+    await prisma.pair.update({ where: { symbol: pairSymbol }, data: { markedForBacktest: false } });
+    const unmarked = await validateMinuteCoverage([pairSymbol], minute(0), minute(3), prisma);
+    assert.equal(unmarked.get(pairSymbol)?.valid, false);
+    assert.match(unmarked.get(pairSymbol)?.message ?? "", /not marked/);
   } finally {
     await prisma.backtestMinuteCandle.deleteMany({ where: { pairSymbol } });
     await prisma.pair.delete({ where: { symbol: pairSymbol } });

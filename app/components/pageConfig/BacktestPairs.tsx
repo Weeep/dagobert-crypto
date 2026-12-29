@@ -27,6 +27,11 @@ export default function BacktestPairs({ title, symbols }: { title: string; symbo
     setUpdates(Object.fromEntries(body.pairs.flatMap(({ symbol, backtestCandleUpdate }) =>
       backtestCandleUpdate ? [[symbol, backtestCandleUpdate]] : [])));
   };
+  useEffect(() => {
+    if (window.location.hash === "#backtest-pairs") {
+      document.getElementById("backtest-pairs")?.scrollIntoView();
+    }
+  }, []);
   const enabled = symbols.length > 0;
   useEffect(() => {
     if (!enabled) return;
@@ -55,7 +60,7 @@ export default function BacktestPairs({ title, symbols }: { title: string; symbo
     } finally { setStarting(undefined); }
   }
 
-  return <section>
+  return <section id="backtest-pairs" className="scroll-mt-4">
     <h2 className="my-3 text-xl font-semibold">{title}</h2>
     {!symbols.length && <p className="ml-8 text-sm text-slate-400">No pairs marked for backtest.</p>}
     {error && <p role="alert" className="ml-8 text-sm text-rose-300">{error}</p>}

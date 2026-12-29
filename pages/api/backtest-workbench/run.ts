@@ -1,3 +1,4 @@
+import { validateMinuteCoverage } from "@/src/modules/market/backtest/validateMinuteCoverage";
 import { outsideBacktestRetention, RETENTION_ERROR } from "@/src/modules/market/backtest/retention";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { authenticatedUserId, bodyRecord } from "@/src/modules/bot/infrastructure/http/botApiHelpers";
@@ -26,6 +27,14 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!parsedRows.length || parsedRows.length !== rows.length)
     return res.status(400).json({ error: { message: "Every row needs a supported pair and timeframe" } });
   try {
+    const symbols = Array.from(new Set(parsedRows.map(({ pairSymbol }) => pairSymbol)));
+    const coverage = await validateMinuteCoverage(symbols, from, to);
+    const invalid = symbols.find((symbol) => !coverage.get(symbol)?.valid);
+    if (invalid) {
+      const result = coverage.get(invalid);
+      return res.status(422).json({ error: { message: `${invalid}: ${result?.message ?? "Missing 1-minute coverage."}`,
+        code: result?.missingCandles ? "MINUTE_CANDLES_MISSING" : "INVALID_BACKTEST_PAIR_OR_RANGE" } });
+    }
     let definition = body.definition;
     let strategyId: string | undefined;
     let strategyVersionId: string | undefined;
