@@ -16,5 +16,9 @@ For development, run `npm run backtest-candles:worker` with the same database
 configuration as the web app. Use `-- --once` to process at most one queued update.
 The first update downloads Binance Spot 1-minute history into the separate
 `backtest_minute_candles` table. It discards minute candles older than the requested
-rolling two-year window for that pair. The existing execution engine still uses
-its original candle sources.
+rolling two-year window for that pair. Backtest and Paper Test execute new positions on closed minute prices. Strategy
+indicators still use the configured strategy timeframe. The paper worker fetches and
+stores missing runtime minutes once per pair and removes minute rows older than
+the rolling window. It polls once a minute and reads bid/ask only while
+pre-upgrade positions remain open, preserving their exit price rules. Restart a
+separately managed Paper Test worker when deploying this change.

@@ -38,14 +38,16 @@ export class PublicPaperMarket {
     return { bid: value.bidPrice, ask: value.askPrice, observedAt: new Date(timestamp) };
   }
 
-  async candles(symbol: string, interval: MarketInterval): Promise<Candle[]> {
+  async candles(symbol: string, interval: MarketInterval, through = this.now()): Promise<Candle[]> {
     this.assertSymbol(symbol);
     const ms = MARKET_INTERVAL_MILLISECONDS[interval];
-    const boundary = Math.floor(this.now() / ms) * ms;
+    const boundary = Math.floor(through / ms) * ms;
     const key = `${symbol}:${interval}`;
     const cached = this.cache.get(key);
     if (cached?.boundary === boundary) return cached.candles;
-    const { data, timestamp } = await this.get(`klines?symbol=${symbol}&interval=${interval}&limit=1000`);
+    const { data, timestamp } = await this.get(
+      `klines?symbol=${symbol}&interval=${interval}&limit=1000&endTime=${boundary - 1}`,
+    );
     if (!Array.isArray(data)) throw new Error("Public candles are malformed");
     const candles: Candle[] = [];
     for (const row of data) {

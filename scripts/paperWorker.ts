@@ -24,7 +24,7 @@ async function main() {
         process.stdout.write(JSON.stringify({ component: "paper-worker", checked: count }) + "\n");
         break;
       }
-      await sleep(5_000, undefined, { signal: controller.signal }).catch(error => {
+      await sleep(60_000 - (Date.now() % 60_000) + 1_000, undefined, { signal: controller.signal }).catch(error => {
         if (!controller.signal.aborted) throw error;
       });
     } while (!controller.signal.aborted);

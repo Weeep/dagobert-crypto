@@ -14,6 +14,7 @@ export type StrategyPositionLotContext = {
   entryFees: string;
   openedAt: string | null;
   atrSetup?: DynamicSetup;
+  pricePeak?: string;
 };
 export type StrategyPositionContext = {
   hasOpenPositions: boolean;
@@ -24,6 +25,7 @@ export type StrategyPositionContext = {
 export type StrategyEngineInput = {
   definition: StrategyDefinitionV1;
   atrRetestReady?: boolean;
+  executionPrice?: string;
   candles: readonly Candle[];
   evaluatedCandle: Candle;
   position: StrategyPositionContext;
@@ -122,7 +124,7 @@ function evaluateStrategyCore(
   const positionExits = input.position.positions.map((position) => ({
     positionId: position.id,
     evaluation: evaluator(input.definition.exit, {
-      ...context, position, exitFeeRate: input.position.exitFeeRate,
+      ...context, position, executionPrice: input.executionPrice, exitFeeRate: input.position.exitFeeRate,
     }),
   }));
   const selectedPositionIds = positionExits

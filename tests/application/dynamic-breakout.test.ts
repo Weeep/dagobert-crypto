@@ -131,3 +131,35 @@ test("paper ATR entry waits for an executable quote, and persists the matched se
   assert.equal(bought.state.dynamicPositionLevels?.lot.breakoutLevel, "100");
   assert.equal(bought.state.dynamicPositionLevels?.lot.atr, "3.5");
 });
+
+test("minute backtest and Paper Test execute a position exit between signal candles", async () => {
+  const { runMinuteBacktest } = await import("@/src/modules/bot/domain/MinuteBacktestRunner");
+  const candles = [k(0, "90", "91", "89", "90"), k(1, "90", "100", "90", "100")];
+  const definition: StrategyDefinitionV1 = { schemaVersion: 1, name: "Minute parity",
+    entry: { indicator: "RSI", period: 1, operator: "GT", value: 50 },
+    exit: { indicator: "POSITION_RETURN_PCT", operator: "GTE", value: 2 },
+  };
+  const entryMinute = new Date(+at(2) - 60_000);
+  const prices = [{ openTime: entryMinute, close: "100" }, { openTime: at(2), close: "103" }];
+  async function* readPrices() { yield* prices; }
+  const input = { definition, candles, execution, backtestFrom: entryMinute,
+    backtestTo: new Date(+at(2) + 59_999), includeFullTimeline: true };
+  const backtest = await runMinuteBacktest(input, readPrices());
+  const step = (index: number, previous?: ReturnType<typeof advancePaperTest>) => {
+    const minute = prices[index];
+    const quote = { bid: minute.close, ask: minute.close, observedAt: new Date(+minute.openTime + 60_000) };
+    return advancePaperTest({ definition, candles, quote, activatedAt: entryMinute,
+      minuteExecution: { openTime: minute.openTime }, status: "ACTIVE", maxOpenPositions: 5, timeframe: "15m",
+      settings: execution, portfolio: previous?.processed ? previous.portfolio : createBacktestPortfolio(execution),
+      state: previous?.processed ? previous.state : {}, lastCandleOpenTime: previous?.processed ? previous.lastCandleOpenTime : null,
+      positionId: () => "position:1",
+    });
+  };
+  const buy = step(0);
+  assert.ok(buy.processed);
+  const sell = step(1, buy);
+  assert.ok(sell.processed);
+  assert.deepEqual(backtest.fills.map(({ side, price }) => [side, price]), [["BUY", "100"], ["SELL", "103"]]);
+  assert.deepEqual(backtest.fills.map(({ decisionCandleId: _id, ...fill }) => fill), [...buy.fills, ...sell.fills]);
+  assert.equal(backtest.portfolio.cash, sell.portfolio.cash);
+});

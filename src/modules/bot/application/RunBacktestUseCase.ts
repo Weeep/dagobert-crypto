@@ -1,3 +1,6 @@
+import { runMinuteBacktest } from "../domain/MinuteBacktestRunner";
+import type { ReadMinutePrices } from "@/src/modules/market/backtest/MinutePrices";
+import type { PrepareSignalCandles } from "@/src/modules/market/backtest/prepareSignalCandles";
 import { dynamicWarmup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import { MARKET_INTERVAL_MILLISECONDS, type CandleRepository } from "@/src/modules/market";
 import { requiredCandles, validateStrategyDefinition, type ClosedCandleHistoryRepository,
@@ -12,7 +15,8 @@ import type { HistoricalBacktestProgress } from "../domain/HistoricalBacktestRun
 export class RunBacktestUseCase {
   constructor(private readonly bots: BotRepository, private readonly strategies: StrategyRepository,
     private readonly candles: CandleRepository & ClosedCandleHistoryRepository,
-    private readonly start: StartBotUseCase, private readonly persistence: BacktestRunPersistenceRepository) {}
+    private readonly start: StartBotUseCase, private readonly persistence: BacktestRunPersistenceRepository,
+    private readonly minuteData?: { read: ReadMinutePrices; prepare: PrepareSignalCandles }) {}
 
   async execute(userId: string, botId: string, range: { from: Date; to: Date },
     onProgress?: (progress: HistoricalBacktestProgress) => void, includeFullTimeline = false) {
@@ -30,6 +34,8 @@ export class RunBacktestUseCase {
       : Math.max(requiredCandles(validated.definition.entry), requiredCandles(validated.definition.exit));
     const interval = MARKET_INTERVAL_MILLISECONDS[bot.timeframe];
     const totalSlots = Math.floor((range.to.getTime() - range.from.getTime()) / interval) + 1;
+    await this.minuteData?.prepare(bot.pairSymbol, bot.timeframe,
+      new Date(+range.from - interval * lookback), range.to);
     const rangeCandles = [] as Awaited<ReturnType<CandleRepository["findRange"]>>;
     const chunkSlots = 500;
     onProgress?.({ phase: "LOADING", processedCandles: 0, totalCandles: totalSlots,
@@ -56,8 +62,10 @@ export class RunBacktestUseCase {
       .sort((left, right) => left.openTime.getTime() - right.openTime.getTime());
     const execution = { assignedBudget: bot.assignedBudget, amountPerPosition: bot.amountPerPosition,
       feeRate: bot.feeRate, slippageRate: bot.slippageRate };
-    const runner = await runHistoricalBacktestAsync({ definition: validated.definition, candles: history,
-      backtestFrom: range.from, backtestTo: range.to, execution, onProgress, includeFullTimeline });
+    const runnerInput = { definition: validated.definition, candles: history,
+      backtestFrom: range.from, backtestTo: range.to, execution, onProgress, includeFullTimeline };
+    const runner = this.minuteData ? await runMinuteBacktest(runnerInput,
+      this.minuteData.read(bot.pairSymbol, range.from, range.to)) : await runHistoricalBacktestAsync(runnerInput);
     const decisionCounts = runner.actionCounts;
     const metrics = calculateBacktestMetrics(runner, evaluated, execution);
     const started = await this.start.execute(botId, range);
@@ -85,6 +93,8 @@ export function backtestFailureMessage(error: unknown) {
   if (code === "P2003") return "A related market-data record is missing. Check candle data and retry.";
   if (code === "P2024") return "The database was too busy to complete the backtest. Please retry shortly.";
   if (code === "P2028") return "Saving the backtest exceeded the database transaction time limit. Retry the run; if it repeats, reduce the date range and contact support with the run ID.";
+  if (error instanceof Error && (error.message.includes("missing 1-minute candles") ||
+      error.message === "No 1-minute prices available for the backtest.")) return error.message;
   if (error instanceof Error && ["backtest run was not found", "run is not a backtest",
     "backtest run is not running", "backtest run already contains incomplete trading records",
     "backtest allocation does not match runner initial cash"].includes(error.message)) return error.message;

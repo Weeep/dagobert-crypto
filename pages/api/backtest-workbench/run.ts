@@ -4,7 +4,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { authenticatedUserId, bodyRecord } from "@/src/modules/bot/infrastructure/http/botApiHelpers";
 import { runWorkbench, workbenchExecution } from "@/src/modules/bot/application/BacktestWorkbench";
 import { isMarketInterval } from "@/src/modules/market";
-import { postgresRepositories } from "@/src/shared/composition/serverUseCases";
+import { postgresRepositories, backtestMinuteData } from "@/src/shared/composition/serverUseCases";
 
 export const config = { api: { responseLimit: false } };
 
@@ -26,6 +26,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   });
   if (!parsedRows.length || parsedRows.length !== rows.length)
     return res.status(400).json({ error: { message: "Every row needs a supported pair and timeframe" } });
+  const maxOpenPositions = body.maxOpenPositions;
+  if (maxOpenPositions !== undefined && (typeof maxOpenPositions !== "number" ||
+      !Number.isSafeInteger(maxOpenPositions) || maxOpenPositions < 1 || maxOpenPositions > 2_147_483_647))
+    return res.status(400).json({ error: { message: "Max open positions must be a positive whole number." } });
   try {
     const symbols = Array.from(new Set(parsedRows.map(({ pairSymbol }) => pairSymbol)));
     const coverage = await validateMinuteCoverage(symbols, from, to);
@@ -50,7 +54,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
     const execution = workbenchExecution(body.balance, body.perTrade);
     return res.status(200).json(await runWorkbench({ userId, definition, from, to,
-      rows: parsedRows, execution, strategyId, strategyVersionId }, postgresRepositories.candleRepository));
+      rows: parsedRows, execution, strategyId, strategyVersionId, maxOpenPositions }, postgresRepositories.candleRepository, backtestMinuteData));
   }
   catch (error) { return res.status(422).json({ error: { message: error instanceof Error ? error.message : "Backtest failed" } }); }
 }

@@ -27,6 +27,7 @@ export type ConditionEvaluationContext = {
   position?: StrategyPositionLotContext;
   exitFeeRate?: string;
   atrRetestReady?: boolean;
+  executionPrice?: string;
 };
 
 const endIndex = (context: ConditionEvaluationContext) => context.endIndex ?? context.candles.length - 1;
@@ -135,7 +136,7 @@ function evaluateNode(
     const setup = lot?.atrSetup;
     const reference = condition.indicator === "POSITION_RETURN_ATR" ? lot?.entryPrice : setup?.breakoutLevel;
     const observed = setup && reference
-      ? new Big(latestCandle(context).close).minus(reference).div(setup.atr).toString() : null;
+      ? new Big(context.executionPrice ?? latestCandle(context).close).minus(reference).div(setup.atr).toString() : null;
     const matched = observed !== null && compare(observed, condition.value, condition.operator);
     return { type: condition.indicator, matched, reasonCode: matched ? "ATR_EXIT_MATCHED" :
       observed === null ? "ATR_SETUP_UNAVAILABLE" : "ATR_EXIT_NOT_MATCHED",
@@ -149,7 +150,7 @@ function evaluateNode(
       explanation: "POSITION_RETURN_PCT requires an open position lot and exit fee rate",
       observedValues: { observed: null, operator: condition.operator, expected: condition.value }, children: [],
     };
-    const close = new Big(latestCandle(context).close);
+    const close = new Big(context.executionPrice ?? latestCandle(context).close);
     const { quantity, entryCost, entryFees, grossExitValue, estimatedExitFee, netExitProceeds,
       value: netReturnPct } = calculateNetReturn(context.position, close.toString(), context.exitFeeRate);
     const matched = compare(netReturnPct.toString(), condition.value, condition.operator);
@@ -175,10 +176,13 @@ function evaluateNode(
     };
     // A fill can arrive after an interval has opened. Its close is still the first
     // observable closed-candle return for the lot, so compare the close timestamp.
-    const lotCandles = historicalCandles(context).filter((candle) => candle.closeTime > openedAt);
-    if (lotCandles.length === 0) return insufficient("TRAILING_RETURN_PCT", 1, 0);
-    const returns = lotCandles.map((candle) => calculateNetReturn(context.position!, candle.close,
-      context.exitFeeRate!).value);
+    const lotCandles = context.executionPrice === undefined
+      ? historicalCandles(context).filter((candle) => candle.closeTime > openedAt) : [];
+    const returns = context.executionPrice !== undefined
+      ? [calculateNetReturn(context.position, context.position.pricePeak ?? context.executionPrice, context.exitFeeRate).value,
+         calculateNetReturn(context.position, context.executionPrice, context.exitFeeRate).value]
+      : lotCandles.map((candle) => calculateNetReturn(context.position!, candle.close, context.exitFeeRate!).value);
+    if (!returns.length) return insufficient("TRAILING_RETURN_PCT", 1, 0);
     const currentReturnPct = returns.at(-1)!;
     const highestReturnPct = returns.reduce((highest, value) => value.gt(highest) ? value : highest);
     const activated = highestReturnPct.gte(condition.activationPct);

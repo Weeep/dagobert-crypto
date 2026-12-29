@@ -41,7 +41,7 @@ for (const upgrade of [false, true]) test(upgrade
     } });
     let bid = "10.5", ask = "10.51";
     const market = { quote: async () => ({ bid, ask, observedAt: clock }), candles: async () => candles };
-    const worker = () => new PrismaPaperWorker(prisma, market, undefined, () => clock.getTime());
+    const worker = () => new PrismaPaperWorker(prisma, market, undefined, () => clock.getTime(), null);
     // A confirmed setup must still have a current ask inside the band.
     await worker().runOnce();
     assert.equal(await prisma.paperPosition.count({ where: { paperTestId: row.id } }), 0);
@@ -93,5 +93,68 @@ for (const upgrade of [false, true]) test(upgrade
     await prisma.paperTest.deleteMany({ where: { userId: user.id } });
     await prisma.user.delete({ where: { id: user.id } });
     await prisma.pair.deleteMany({ where: { symbol } });
+  }
+});
+
+test("minute worker fetches once per pair, reuses persisted minutes and deletes only expired rows", {
+  skip: !process.env.DATABASE_URL,
+}, async () => {
+  const { prisma } = await import("@/src/shared/infrastructure/prisma/prisma");
+  const { PrismaPaperWorker } = await import("@/src/modules/paper/infrastructure/PrismaPaperWorker");
+  const { backtestCandleWindow } = await import("@/src/modules/market/backtest/retention");
+  const suffix = randomUUID();
+  const user = await prisma.user.create({ data: { email: `${suffix}@paper.example.test`, passwordHash: "test" } });
+  const symbol = `QA${suffix.slice(0, 8).toUpperCase()}USDC`;
+  const now = Date.parse("2026-12-29T11:31:05Z");
+  const { targetFrom, targetTo } = backtestCandleWindow(now);
+  const minute = new Date(+targetTo - 60_000);
+  const definition = { schemaVersion: 1, name: "Minute fixture",
+    entry: { indicator: "RSI", period: 1, operator: "GT", value: 50 },
+    exit: { indicator: "POSITION_RETURN_PCT", operator: "GTE", value: 2 },
+  };
+  const bar = (openTime: Date) => ({ pairSymbol: symbol, openTime, open: "100",
+    high: "102", low: "99", close: "101", volume: "10", quoteVolume: "1000", trades: 1 });
+  try {
+    await prisma.pair.create({ data: { symbol, decimals: 8 } });
+    const strategy = await prisma.strategy.create({ data: { userId: user.id, name: definition.name,
+      versions: { create: { version: 1, definition } } }, include: { versions: true } });
+    await prisma.paperTest.createMany({ data: ["a", "b"].map(name => ({
+      userId: user.id, name, pairSymbol: symbol, assignedBudget: "25", amountPerPosition: "10",
+      maxOpenPositions: 1, cash: "25", timeframe: "15m", status: "ACTIVE",
+      activatedAt: new Date("2026-12-29T11:29:00Z"),
+      strategyDefinition: definition, strategyVersionId: strategy.versions[0].id,
+    })) });
+    await prisma.backtestMinuteCandle.createMany({ data: [bar(new Date(+targetFrom - 60_000)), bar(targetFrom)] });
+    const candles: Candle[] = ["11:00", "11:15"].map((time, index) => {
+      const openTime = new Date(`2026-12-29T${time}:00Z`);
+      return { id: randomUUID(), ...bar(openTime), interval: "15m", close: index ? "101" : "100",
+        closeTime: new Date(+openTime + 900_000 - 1), isClosed: true, source: "TEST", receivedAt: new Date(now) };
+    });
+    let requests = 0;
+    let quoteRequests = 0;
+    const worker = new PrismaPaperWorker(prisma, { candles: async () => candles,
+      quote: async () => { quoteRequests++; throw new Error("Quote must not be used by new positions"); } },
+    undefined, () => now, async (_symbol, start, end) => {
+      requests++;
+      assert.equal(start, +minute);
+      assert.equal(end, +targetTo);
+      return [bar(minute)];
+    });
+    await worker.runOnce();
+    await worker.runOnce();
+    assert.equal(requests, 1);
+    assert.equal(quoteRequests, 0);
+    const rows = await prisma.paperTest.findMany({ where: { userId: user.id }, include: { positions: true } });
+    assert.ok(rows.every(row => row.positions.length === 1 && row.lastMarkPrice?.eq("101") &&
+      (row.workerState as { lastMinuteOpenTime: number }).lastMinuteOpenTime === +minute));
+    const retained = await prisma.backtestMinuteCandle.findMany({
+      where: { pairSymbol: symbol }, orderBy: { openTime: "asc" },
+    });
+    assert.deepEqual(retained.map(({ openTime }) => +openTime), [+targetFrom, +minute]);
+  } finally {
+    await prisma.paperTest.deleteMany({ where: { userId: user.id } });
+    await prisma.backtestMinuteCandle.deleteMany({ where: { pairSymbol: symbol } });
+    await prisma.user.delete({ where: { id: user.id } });
+    await prisma.pair.delete({ where: { symbol } });
   }
 });

@@ -2,21 +2,24 @@ import { advanceAtrRetest, atrEntryReady, breakoutRetestRule } from "@/src/modul
 import Big from "big.js";
 import {
   closeSelectedBacktestPositions, fillBacktestEntry, reserveBacktestEntry,
-  type BacktestExecutionConfig, type BacktestOpenPosition, type BacktestPortfolio,
+  type BacktestFill, type BacktestExecutionConfig, type BacktestOpenPosition, type BacktestPortfolio,
 } from "@/src/modules/bot/domain/BacktestPortfolio";
 import { applyEntryTriggerPolicy } from "@/src/modules/bot/domain/EntryTriggerPolicy";
 import type { Candle } from "@/src/modules/market/domain/Candle";
 import { requiredCandles } from "@/src/modules/strategy/application/EvaluateStrategyForClosedCandleUseCase";
 import { breakoutRetestExit, evaluateBreakoutRetest } from "@/src/modules/strategy/domain/BreakoutRetest";
 import { advanceDynamicSetup, dynamicEntryReason, dynamicExit, type DynamicSetup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
-import { evaluateStrategy } from "@/src/modules/strategy/domain/StrategyEngine";
+import { evaluateStrategy, type StrategyEvaluation } from "@/src/modules/strategy/domain/StrategyEngine";
 import type { StrategyDefinitionV1 } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { MARKET_INTERVAL_MILLISECONDS, type MarketInterval } from "@/src/shared/domain/MarketInterval";
 
 export type PaperQuote = { bid: string; ask: string; observedAt: Date };
 export type PaperWorkerState = {
   pendingStrategyVersionId?: string; pendingStrategyVersionNumber?: number;
-  lastObservedAt?: number; previousEntryMatched?: boolean; lastEntryFillIndex?: number;
+  lastObservedAt?: number;
+  lastMinuteOpenTime?: number;
+  legacyPricePositionIds?: string[];
+  minutePricePeaks?: Record<string, string>; previousEntryMatched?: boolean; lastEntryFillIndex?: number;
   dynamicSetup?: DynamicSetup | null; dynamicPositionLevels?: Record<string, DynamicSetup>;
   lastBreakoutEntry?: number; lastObservedTarget?: number; lastDecision?: string;
 };
@@ -33,6 +36,7 @@ export type PaperAdvanceInput = {
   candles: readonly Candle[];
   quote: PaperQuote;
   positionId: () => string;
+  minuteExecution?: { openTime: Date; legacyQuote?: PaperQuote };
 };
 
 const hasTrailingExit = (condition: StrategyDefinitionV1["exit"]): boolean => {
@@ -41,18 +45,41 @@ const hasTrailingExit = (condition: StrategyDefinitionV1["exit"]): boolean => {
   return "indicator" in condition && condition.indicator === "TRAILING_RETURN_PCT";
 };
 
+const usesMinuteExitPrice = (condition: StrategyDefinitionV1["exit"]): boolean => {
+  if ("all" in condition) return condition.all.some(usesMinuteExitPrice);
+  if ("any" in condition) return condition.any.some(usesMinuteExitPrice);
+  return "indicator" in condition && ["POSITION_RETURN_PCT", "TRAILING_RETURN_PCT",
+    "BREAKOUT_ATR_DISTANCE", "POSITION_RETURN_ATR"].includes(condition.indicator);
+};
+
 export function advancePaperTest(input: PaperAdvanceInput) {
   const { quote, definition, settings, candles } = input;
+  const { minuteExecution } = input;
   const observed = quote.observedAt.getTime();
   let portfolio = input.portfolio;
   let state = { ...input.state };
   let lastCandleOpenTime = input.lastCandleOpenTime;
   const opened: BacktestOpenPosition[] = [];
+  const fills: BacktestFill[] = [];
+  let evaluated: StrategyEvaluation | undefined;
   const exits: { id: string; reason: string }[] = [];
   if (state.lastObservedAt !== undefined && state.lastObservedAt >= observed)
     return { processed: false as const };
 
   state.lastObservedAt = observed;
+  if (minuteExecution) state.lastMinuteOpenTime = +minuteExecution.openTime;
+  const legacyIds = new Set(state.legacyPricePositionIds);
+  const legacyOnly = Boolean(minuteExecution && !minuteExecution.legacyQuote);
+  const minuteExit = Boolean(minuteExecution && usesMinuteExitPrice(definition.exit));
+  if (minuteExecution && hasTrailingExit(definition.exit)) {
+    const peaks = { ...state.minutePricePeaks };
+    for (const p of portfolio.openPositions) {
+      if (!legacyIds.has(p.id) && (!peaks[p.id] || new Big(quote.bid).gt(peaks[p.id]))) peaks[p.id] = quote.bid;
+    }
+    state.minutePricePeaks = peaks;
+  }
+  const exitQuote = (id: string) => legacyIds.has(id) && minuteExecution?.legacyQuote
+    ? minuteExecution.legacyQuote : quote;
   const candle = candles.at(-1);
   const intervalMs = MARKET_INTERVAL_MILLISECONDS[input.timeframe];
   const expectedOpen = Math.floor(observed / intervalMs) * intervalMs - intervalMs;
@@ -77,7 +104,9 @@ export function advancePaperTest(input: PaperAdvanceInput) {
     state.dynamicPositionLevels = levels;
     for (const p of portfolio.openPositions) {
       const locked = levels[p.id];
-      const reason = locked && dynamicExit(config, locked, quote.bid, quote.observedAt, new Date(p.openedAt));
+      if (legacyOnly && legacyIds.has(p.id)) continue;
+      const price = exitQuote(p.id);
+      const reason = locked && dynamicExit(config, locked, price.bid, price.observedAt, new Date(p.openedAt));
       if (reason) { exitIds.push(p.id); perPositionReason.set(p.id, reason); }
     }
 
@@ -107,8 +136,10 @@ export function advancePaperTest(input: PaperAdvanceInput) {
   } else if (definition.breakoutRetest) {
     const config = definition.breakoutRetest;
     if (new Big(quote.ask).gte(config.takeProfit)) state.lastObservedTarget = observed;
-    const reasons = new Map(portfolio.openPositions.map(p => [p.id,
-      breakoutRetestExit(config, quote.bid, quote.observedAt, new Date(p.openedAt))]));
+    const reasons = new Map(portfolio.openPositions.filter(p => !legacyOnly || !legacyIds.has(p.id)).map(p => {
+      const price = exitQuote(p.id);
+      return [p.id, breakoutRetestExit(config, price.bid, price.observedAt, new Date(p.openedAt))];
+    }));
     exitIds = Array.from(reasons).filter(([, reason]) => reason !== null).map(([id]) => id);
     if (exitIds.length) decision = exitReason = reasons.get(exitIds[0]) ?? "STRATEGY_EXIT";
     if (freshCandle) {
@@ -121,7 +152,7 @@ export function advancePaperTest(input: PaperAdvanceInput) {
         (state.lastObservedTarget ?? -Infinity) < (breakoutSignal ?? -Infinity);
       if (!exitIds.length) decision = signal.reason;
     }
-  } else if (newCandle || (atrRule && freshCandle)) {
+  } else if (newCandle || ((atrRule || (minuteExit && portfolio.openPositions.length)) && freshCandle)) {
     let atrReady = false;
     if (atrRule) {
       let setup = state.dynamicSetup ?? null;
@@ -140,32 +171,42 @@ export function advancePaperTest(input: PaperAdvanceInput) {
     }
     const lookback = Math.max(requiredCandles(definition.entry), requiredCandles(definition.exit));
     const trailing = hasTrailingExit(definition.exit);
-    const oldest = portfolio.openPositions.reduce((n, p) => Math.min(n, Date.parse(p.openedAt)), Infinity);
+    const oldest = portfolio.openPositions.reduce((n, p) =>
+      !minuteExecution || legacyIds.has(p.id) ? Math.min(n, Date.parse(p.openedAt)) : n, Infinity);
     const lotLookback = trailing && Number.isFinite(oldest)
       ? Math.max(1, Math.ceil((latest - oldest) / intervalMs) + 1)
       : 1;
     const need = Math.max(lookback, lotLookback);
     if (candles.length >= need) {
-      const evaluation = evaluateStrategy({
-        definition, candles: candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady,
+      const evaluate = (positions: BacktestOpenPosition[], executionPrice?: string) => evaluateStrategy({
+        definition, candles: candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady, executionPrice,
         position: {
-          hasOpenPositions: portfolio.openPositions.length > 0,
-          openPositionCount: portfolio.openPositions.length, exitFeeRate: settings.feeRate,
-          positions: portfolio.openPositions.map(p => ({
+          hasOpenPositions: positions.length > 0,
+          openPositionCount: positions.length, exitFeeRate: settings.feeRate,
+          positions: positions.map(p => ({
             id: p.id, entryPrice: p.entryPrice, quantity: p.quantity,
             entryCost: p.entryNotional, entryFees: p.entryFee, openedAt: p.openedAt,
             atrSetup: atrRule ? state.dynamicPositionLevels?.[p.id] : undefined,
+            pricePeak: state.minutePricePeaks?.[p.id],
           })),
         },
       });
+      const evaluation = evaluate(minuteExecution ? portfolio.openPositions.filter(p => !legacyIds.has(p.id)) :
+        portfolio.openPositions, minuteExecution ? quote.bid : undefined);
+      evaluated = evaluation;
+      if (newCandle || minuteExit) exitIds = evaluation.selectedPositionIds;
+      if (newCandle && minuteExecution && legacyIds.size && !legacyOnly) {
+        const previous = evaluate(portfolio.openPositions.filter(p => legacyIds.has(p.id)));
+        exitIds.push(...previous.selectedPositionIds);
+      }
+      const canEvaluateEntry = newCandle || Boolean(atrRule);
       const trigger = applyEntryTriggerPolicy(definition.entryPolicy, {
         previousEntryMatched: state.previousEntryMatched ?? false,
         lastEntryFillIndex: state.lastEntryFillIndex ?? null,
       }, evaluation.entry.matched, latest / intervalMs);
-      state.previousEntryMatched = trigger.state.previousEntryMatched;
+      if (canEvaluateEntry) state.previousEntryMatched = trigger.state.previousEntryMatched;
       decision = evaluation.reasonCode;
-      if (newCandle && evaluation.action === "SELL") exitIds = evaluation.selectedPositionIds;
-      enter = evaluation.action === "BUY" && trigger.allowed && candle.closeTime.getTime() + 1 >= activation;
+      enter = canEvaluateEntry && evaluation.action === "BUY" && trigger.allowed && candle.closeTime.getTime() + 1 >= activation;
       if (enter && atrRule && state.dynamicSetup) {
         openingLevels = state.dynamicSetup;
         breakoutSignal = openingLevels.breakoutAt;
@@ -178,13 +219,20 @@ export function advancePaperTest(input: PaperAdvanceInput) {
 
   if (newCandle) lastCandleOpenTime = candle.openTime;
   if (exitIds.length) {
-    const closed = closeSelectedBacktestPositions(portfolio, settings, {
-      positionIds: exitIds, nextOpen: quote.bid, filledAt: quote.observedAt,
-    });
-    portfolio = closed.portfolio;
-    for (const p of closed.positions) {
-      exits.push({ id: p.id, reason: perPositionReason.get(p.id) ?? exitReason });
-      if (state.dynamicPositionLevels) delete state.dynamicPositionLevels[p.id];
+    const groups = minuteExecution?.legacyQuote
+      ? [exitIds.filter(id => !legacyIds.has(id)), exitIds.filter(id => legacyIds.has(id))] : [exitIds];
+    for (const ids of groups.filter(group => group.length)) {
+      const closed = closeSelectedBacktestPositions(portfolio, settings, {
+        positionIds: ids, nextOpen: exitQuote(ids[0]).bid, filledAt: quote.observedAt,
+      });
+      portfolio = closed.portfolio;
+      fills.push(...closed.fills);
+      for (const p of closed.positions) {
+        exits.push({ id: p.id, reason: perPositionReason.get(p.id) ?? exitReason });
+        if (state.dynamicPositionLevels) delete state.dynamicPositionLevels[p.id];
+        if (state.minutePricePeaks) delete state.minutePricePeaks[p.id];
+        legacyIds.delete(p.id);
+      }
     }
   } else if (enter && canBuy) {
     const reserve = reserveBacktestEntry(portfolio, settings, "paper-entry");
@@ -201,6 +249,7 @@ export function advancePaperTest(input: PaperAdvanceInput) {
         portfolio = { ...fill.portfolio,
           openPositions: [...portfolio.openPositions, position] };
         opened.push(position);
+        fills.push({ ...fill.fill, quantity: position.quantity });
         if (openingLevels && state.dynamicPositionLevels) state.dynamicPositionLevels[id] = openingLevels;
         if (breakoutSignal !== undefined) state.lastBreakoutEntry = breakoutSignal;
         if (latest !== undefined) state.lastEntryFillIndex = latest / intervalMs;
@@ -214,7 +263,8 @@ export function advancePaperTest(input: PaperAdvanceInput) {
   } else if (enter) {
     decision = input.status === "EXIT_ONLY" ? "ENTRIES_DISABLED" : "POSITION_LIMIT";
   }
+  if (minuteExecution) state.legacyPricePositionIds = Array.from(legacyIds);
   state.lastDecision = decision;
-  return { processed: true as const, portfolio, opened, exits, state, lastCandleOpenTime,
+  return { processed: true as const, portfolio, opened, exits, fills, evaluated, state, lastCandleOpenTime,
     status: input.status === "EXIT_ONLY" && !portfolio.openPositions.length ? "INACTIVE" as const : input.status };
 }

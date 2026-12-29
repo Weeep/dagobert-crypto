@@ -1,3 +1,5 @@
+import { minutePriceReader } from "@/src/modules/market/backtest/MinutePrices";
+import { signalCandlePreparer } from "@/src/modules/market/backtest/prepareSignalCandles";
 import { JwtAuthTokenService } from "@/src/modules/auth/infrastructure/JwtAuthTokenService";
 import { PrismaUserCredentialRepository } from "@/src/modules/auth/infrastructure/prisma/PrismaUserCredentialRepository";
 import { PrismaPairRepository } from "@/src/modules/pair/infrastructure/prisma/PrismaPairRepository";
@@ -37,7 +39,10 @@ export const postgresRepositories = {
 
 export const databaseHealthCheck = new PrismaHealthCheck(prisma);
 export const postgresUseCases = createUseCases(postgresRepositories);
-export const tradingBotUseCases = createTradingBotUseCases(postgresRepositories);
+export const backtestMinuteData = {
+  read: minutePriceReader(prisma), prepare: signalCandlePreparer(prisma),
+};
+export const tradingBotUseCases = createTradingBotUseCases({ ...postgresRepositories, minuteData: backtestMinuteData });
 export const serverUseCases = createServerUseCasesFromRepositories(
   postgresRepositories,
   new JwtAuthTokenService()

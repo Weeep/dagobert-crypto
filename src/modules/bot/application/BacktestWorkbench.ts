@@ -1,3 +1,6 @@
+import { runMinuteBacktest } from "../domain/MinuteBacktestRunner";
+import type { ReadMinutePrices } from "@/src/modules/market/backtest/MinutePrices";
+import type { PrepareSignalCandles } from "@/src/modules/market/backtest/prepareSignalCandles";
 import { dynamicWarmup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import Big from "big.js";
 import { randomUUID } from "node:crypto";
@@ -93,9 +96,10 @@ export function collectNearMisses(definition: StrategyDefinitionV1, runner: Hist
 }
 
 export async function runWorkbench(input: { userId: string; definition: unknown; from: Date; to: Date;
-  execution?: Execution; strategyId?: string; strategyVersionId?: string;
+  execution?: Execution; strategyId?: string; strategyVersionId?: string; maxOpenPositions?: number;
   rows: { id: string; pairSymbol: string; timeframe: MarketInterval }[] },
-  candles: CandleRepository & ClosedCandleHistoryRepository) {
+  candles: CandleRepository & ClosedCandleHistoryRepository,
+  minuteData?: { read: ReadMinutePrices; prepare: PrepareSignalCandles }) {
   const execution = input.execution ?? WORKBENCH_EXECUTION;
   const validated = validateStrategyDefinition(input.definition);
   if (!validated.ok) throw new Error(`${validated.issues[0].path}: ${validated.issues[0].message}`);
@@ -106,6 +110,8 @@ export async function runWorkbench(input: { userId: string; definition: unknown;
     const interval = MARKET_INTERVAL_MILLISECONDS[row.timeframe];
     const expectedFirst = new Date(Math.ceil(input.from.getTime() / interval) * interval);
     const expectedLast = new Date(Math.floor(input.to.getTime() / interval) * interval);
+    await minuteData?.prepare(row.pairSymbol, row.timeframe,
+      new Date(+expectedFirst - interval * lookback), expectedLast);
     const range = await candles.findRange(row.pairSymbol, row.timeframe, expectedFirst, expectedLast);
     const expectedCount = Math.floor((expectedLast.getTime() - expectedFirst.getTime()) / interval) + 1;
     if (range.length !== expectedCount || range.some((candle, index) =>
@@ -114,8 +120,13 @@ export async function runWorkbench(input: { userId: string; definition: unknown;
     const warmup = await candles.findClosedHistoryEndingAt(row.pairSymbol, row.timeframe,
       new Date(expectedFirst.getTime() - interval), lookback);
     const history = [...warmup, ...range];
-    const runner = await runHistoricalBacktestAsync({ definition: validated.definition, candles: history,
-      backtestFrom: expectedFirst, backtestTo: expectedLast, execution, includeFullTimeline: true });
+    const runner = minuteData ? await runMinuteBacktest({
+      definition: validated.definition, candles: history, backtestFrom: input.from, backtestTo: input.to,
+      execution, includeFullTimeline: true, maxOpenPositions: input.maxOpenPositions,
+    }, minuteData.read(row.pairSymbol, input.from, input.to)) : await runHistoricalBacktestAsync({
+      definition: validated.definition, candles: history, backtestFrom: expectedFirst, backtestTo: expectedLast,
+      execution, includeFullTimeline: true,
+    });
     const summary: WorkbenchResult = { id: randomUUID(), rowId: row.id, pairSymbol: row.pairSymbol,
       timeframe: row.timeframe, metrics: calculateBacktestMetrics(runner, range, execution),
       decisions: runner.actionCounts, buyCount: runner.fills.filter((fill) => fill.side === "BUY").length,

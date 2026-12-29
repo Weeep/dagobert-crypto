@@ -1,3 +1,5 @@
+import type { ReadMinutePrices } from "@/src/modules/market/backtest/MinutePrices";
+import type { PrepareSignalCandles } from "@/src/modules/market/backtest/prepareSignalCandles";
 import { CreateBotUseCase, DeleteBotUseCase, GetBotErrorUseCase, GetBotUseCase, ListBotsUseCase, RunBacktestUseCase,
   SetBotStatusUseCase, StartBotUseCase, UpdateBotUseCase } from "@/src/modules/bot";
 import type { BotRepository, BotRunRepository } from "@/src/modules/bot";
@@ -19,6 +21,7 @@ export type TradingBotRepositories = {
   botLifecycleRepository?: BotLifecycleRepository;
   pairRepository: PairRepository;
   backtestRunPersistenceRepository: BacktestRunPersistenceRepository;
+  minuteData?: { read: ReadMinutePrices; prepare: PrepareSignalCandles };
 };
 
 export function createTradingBotUseCases(repositories: TradingBotRepositories) {
@@ -41,7 +44,7 @@ export function createTradingBotUseCases(repositories: TradingBotRepositories) {
     getBotError: new GetBotErrorUseCase(repositories.botRepository, repositories.botRunRepository),
     startBot,
     runBacktest: new RunBacktestUseCase(repositories.botRepository, repositories.strategyRepository,
-      repositories.candleRepository, startBot, repositories.backtestRunPersistenceRepository),
+      repositories.candleRepository, startBot, repositories.backtestRunPersistenceRepository, repositories.minuteData),
     setBotStatus: new SetBotStatusUseCase(repositories.botRepository, repositories.botLifecycleRepository),
     createStrategy: new CreateStrategyUseCase(repositories.strategyRepository),
     addStrategyVersion: new AddStrategyVersionUseCase(repositories.strategyRepository),
