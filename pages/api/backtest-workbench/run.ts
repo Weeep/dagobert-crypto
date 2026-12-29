@@ -1,3 +1,4 @@
+import { outsideBacktestRetention, RETENTION_ERROR } from "@/src/modules/market/backtest/retention";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { authenticatedUserId, bodyRecord } from "@/src/modules/bot/infrastructure/http/botApiHelpers";
 import { runWorkbench, workbenchExecution } from "@/src/modules/bot/application/BacktestWorkbench";
@@ -14,6 +15,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const to = typeof body?.to === "string" ? new Date(body.to) : new Date(NaN);
   if (!body || !Array.isArray(rows) || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from >= to)
     return res.status(400).json({ error: { message: "Strategy, rows, and a valid ascending range are required" } });
+  if (outsideBacktestRetention(from))
+    return res.status(422).json({ error: { code: "BACKTEST_DATA_EXPIRED", message: RETENTION_ERROR } });
   const parsedRows = rows.flatMap((raw) => {
     const row = bodyRecord(raw);
     return row && typeof row.id === "string" && typeof row.pairSymbol === "string" &&

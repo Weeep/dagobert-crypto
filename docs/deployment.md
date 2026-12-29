@@ -10,3 +10,11 @@ Use Node.js 24+ and npm. Production also needs PM2 under the user that owns the 
 The selected file must define DATABASE_URL (PostgreSQL) and SECRET_KEY (the existing signing key in production). Use literal dotenv values, not shell commands or variable expansions. For authenticated Binance features, set both BAPI_KEY and BAPI_SEC; Paper Test does not require either. Keep environment files out of Git. The script passes those values to its child processes. If using PM2 persistence, protect its files as they can contain process environment variables.
 
 Before a production deployment, take a database backup and verify that the selected file targets the intended database. Both modes install locked dependencies, check database connectivity with a read-only query and apply checked-in Prisma migrations using migrate deploy. Production builds before migration, then starts or restarts PM2 app and restarts dagobert-paper if it is already registered for this checkout. The script does not run test suites, modify systemd services or save PM2 state. It refuses to restart same-named PM2 processes belonging to another checkout.
+
+Production also starts or restarts the `dagobert-backtest-candles` worker in PM2.
+For development, run `npm run backtest-candles:worker` with the same database
+configuration as the web app. Use `-- --once` to process at most one queued update.
+The first update downloads Binance Spot 1-minute history into the separate
+`backtest_minute_candles` table. It discards minute candles older than the requested
+rolling two-year window for that pair. The existing execution engine still uses
+its original candle sources.

@@ -5,6 +5,7 @@ export type PairDto = {
   pair: string;
   decimals: number;
   keyLevels: number[];
+  markedForBacktest?: boolean;
 };
 
 export function toPairDto(pair: DagobertPair): PairDto {
@@ -12,6 +13,7 @@ export function toPairDto(pair: DagobertPair): PairDto {
     pair: pair.pair,
     decimals: pair.decimals,
     keyLevels: pair.keyLevels,
+    ...(pair.markedForBacktest !== undefined ? { markedForBacktest: pair.markedForBacktest } : {}),
   };
 }
 
@@ -20,5 +22,6 @@ export function fromPairDto(dto: PairDto): DagobertPair {
     pair: dto.pair,
     decimals: dto.decimals,
     keyLevels: dto.keyLevels,
+    ...(dto.markedForBacktest !== undefined ? { markedForBacktest: dto.markedForBacktest } : {}),
   };
 }

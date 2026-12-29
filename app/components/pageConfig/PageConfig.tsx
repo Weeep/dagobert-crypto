@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import ProgressInfo from "../ProgressInfo";
+import BacktestPairs from "./BacktestPairs";
 import CsvParse from "./CsvParse";
 import { Color } from "@/src/shared/ui/Color";
 import { TradeType } from "@/src/modules/transaction";
@@ -269,6 +270,8 @@ export default function PageConfig() {
       </div>
 
       {isDbConnOk ? addFollowedPairs(`${i++}. Followed Pairs`) : ""}
+      {isDbConnOk && <BacktestPairs title={`${i++}. Backtest Pairs`}
+        symbols={Object.values(numOfNewTransactions).filter((pair) => pair.markedForBacktest).map((pair) => pair.pair)} />}
       {isDbConnOk
         ? reactElementUpdateViaBnceApi(
             `${i++}. Update Transactions via Binance API`
@@ -290,6 +293,7 @@ function pairsToInfo(pairs: DagobertPair[]): PairsInfo {
       pair: pair.pair,
       decimals: pair.decimals,
       keyLevels: pair.keyLevels,
+      markedForBacktest: pair.markedForBacktest,
       newTransactions: 0,
     };
     return acc;

@@ -11,6 +11,7 @@ export class PrismaPairRepository implements PairRepository {
       pair: row.symbol,
       decimals: row.decimals,
       keyLevels: row.keyLevels.map(Number),
+      ...(row.markedForBacktest ? { markedForBacktest: true } : {}),
     }));
   }
 
@@ -21,6 +22,7 @@ export class PrismaPairRepository implements PairRepository {
           pair: row.symbol,
           decimals: row.decimals,
           keyLevels: row.keyLevels.map(Number),
+          ...(row.markedForBacktest ? { markedForBacktest: true } : {}),
         }
       : null;
   }
@@ -29,6 +31,7 @@ export class PrismaPairRepository implements PairRepository {
     const data = {
       decimals: pair.decimals,
       keyLevels: pair.keyLevels.map(String),
+      ...(pair.markedForBacktest !== undefined ? { markedForBacktest: pair.markedForBacktest } : {}),
     };
     await this.prisma.pair.upsert({
       where: { symbol: pair.pair },

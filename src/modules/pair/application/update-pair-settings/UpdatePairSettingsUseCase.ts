@@ -5,6 +5,7 @@ export type UpdatePairSettingsInput = {
   pair: string;
   decimals: number;
   keyLevels: number[];
+  markedForBacktest?: boolean;
 };
 
 export class UpdatePairSettingsUseCase {
@@ -27,6 +28,7 @@ export class UpdatePairSettingsUseCase {
     const updatedPair = {
       ...existingPair,
       decimals: input.decimals,
+      ...(input.markedForBacktest !== undefined ? { markedForBacktest: input.markedForBacktest } : {}),
       keyLevels: input.keyLevels.filter((keyLevel) => Number.isFinite(keyLevel)),
     };
 

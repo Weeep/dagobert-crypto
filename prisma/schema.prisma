@@ -132,7 +132,54 @@ model Pair {
   createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  markedForBacktest      Boolean                 @default(false) @map("marked_for_backtest")
+  backtestMinutes        BacktestMinuteCandle[]
+  backtestCandleUpdate   BacktestCandleUpdate?
+
   @@map("pairs")
+}
+
+model BacktestMinuteCandle {
+  pairSymbol  String   @map("pair_symbol")
+  pair        Pair     @relation(fields: [pairSymbol], references: [symbol], onDelete: Restrict, onUpdate: Cascade)
+  openTime    DateTime @map("open_time") @db.Timestamptz(3)
+  open        Decimal  @db.Decimal(38, 18)
+  high        Decimal  @db.Decimal(38, 18)
+  low         Decimal  @db.Decimal(38, 18)
+  close       Decimal  @db.Decimal(38, 18)
+  volume      Decimal  @db.Decimal(38, 18)
+  quoteVolume Decimal  @map("quote_volume") @db.Decimal(38, 18)
+  trades      Int
+
+  @@id([pairSymbol, openTime])
+  @@map("backtest_minute_candles")
+}
+
+enum BacktestCandleUpdateStatus {
+  QUEUED
+  RUNNING
+  COMPLETE
+  INCOMPLETE
+  FAILED
+}
+
+model BacktestCandleUpdate {
+  pairSymbol   String                     @id @map("pair_symbol")
+  pair         Pair                       @relation(fields: [pairSymbol], references: [symbol], onDelete: Cascade, onUpdate: Cascade)
+  status       BacktestCandleUpdateStatus
+  targetFrom   DateTime                   @map("target_from") @db.Timestamptz(3)
+  targetTo     DateTime                   @map("target_to") @db.Timestamptz(3)
+  coveredFrom  DateTime?                  @map("covered_from") @db.Timestamptz(3)
+  coveredTo    DateTime?                  @map("covered_to") @db.Timestamptz(3)
+  present      Int                        @default(0)
+  scanned      Int                        @default(0)
+  deleted      Int                        @default(0)
+  error        String?
+  lease        String?
+  updatedAt    DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, updatedAt])
+  @@map("backtest_candle_updates")
 }
 
 model CandleIngestionCursor {

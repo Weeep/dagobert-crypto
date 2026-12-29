@@ -89,5 +89,6 @@ export function createPairsReadHandler(
 function isPairDto(value: unknown): value is PairDto {
   return isRecord(value) && typeof value.pair === "string" &&
     typeof value.decimals === "number" && Array.isArray(value.keyLevels) &&
-    value.keyLevels.every((level) => typeof level === "number");
+    value.keyLevels.every((level) => typeof level === "number") &&
+    (value.markedForBacktest === undefined || typeof value.markedForBacktest === "boolean");
 }

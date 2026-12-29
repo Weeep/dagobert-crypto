@@ -16,6 +16,7 @@ export type PairsInfo = {
     pair: string;
     decimals: number;
     keyLevels: number[];
+    markedForBacktest?: boolean;
     newTransactions: number;
   };
 };
@@ -41,6 +42,7 @@ const FollowedPairs: React.FC<Props> = ({
   const [popupPair, setPopupPair] = useState<string>("");
   const [popupDecimal, setPopupDecimal] = useState<number>(0);
   const [popupKeyLevels, setPopupKeyLevels] = useState<number[]>([]);
+  const [markedForBacktest, setMarkedForBacktest] = useState(false);
   const [newLimit, setNewLimit] = useState<number>(0);
 
   const [showPairSettingsPopup, setShowPairSettingsPopup] =
@@ -108,9 +110,11 @@ const FollowedPairs: React.FC<Props> = ({
   const pairSettingsClicked = (
     pair: string,
     decimal: number,
-    keyLevels: number[]
+    keyLevels: number[],
+    marked: boolean
   ): void => {
     setPopupPair(pair);
+    setMarkedForBacktest(marked);
     setPopupDecimal(decimal);
     setPopupKeyLevels(keyLevels);
     setShowPairSettingsPopup(true);
@@ -121,6 +125,7 @@ const FollowedPairs: React.FC<Props> = ({
       pair: popupPair,
       decimals: popupDecimal,
       keyLevels: popupKeyLevels,
+      markedForBacktest,
     });
 
     if (result.ok) {
@@ -169,6 +174,11 @@ const FollowedPairs: React.FC<Props> = ({
               </button>
             </div>
 
+            <label className="flex items-center gap-2 pt-2">
+              <input type="checkbox" role="switch" checked={markedForBacktest}
+                onChange={(event) => setMarkedForBacktest(event.target.checked)} />
+              Marked for backtest
+            </label>
             <div className="flex pt-4">
               <button className="dbutton" onClick={setPairSettingsClicked}>
                 SET
@@ -200,7 +210,7 @@ const FollowedPairs: React.FC<Props> = ({
               </span>
               <button
                 onClick={() =>
-                  pairSettingsClicked(pair.pair, pair.decimals, pair.keyLevels)
+                  pairSettingsClicked(pair.pair, pair.decimals, pair.keyLevels, Boolean(pair.markedForBacktest))
                 }
               >
                 <FontAwesomeIcon icon={faGear} />

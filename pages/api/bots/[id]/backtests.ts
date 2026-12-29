@@ -1,3 +1,4 @@
+import { outsideBacktestRetention, RETENTION_ERROR } from "@/src/modules/market/backtest/retention";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { authenticatedUserId, bodyRecord } from "@/src/modules/bot/infrastructure/http/botApiHelpers";
 import { tradingBotUseCases } from "@/src/shared/composition/serverUseCases";
@@ -17,6 +18,8 @@ export const createBacktestsHandler = (useCases: Dependencies = tradingBotUseCas
   if (!body || typeof body.from !== "string" || typeof body.to !== "string")
     return res.status(400).json({ error: { code: "BAD_REQUEST", message: "from and to ISO timestamps are required" } });
   const range = { from: new Date(body.from), to: new Date(body.to) };
+  if (outsideBacktestRetention(range.from))
+    return res.status(422).json({ error: { code: "BACKTEST_DATA_EXPIRED", message: RETENTION_ERROR } });
   if (body.includeFullTimeline !== undefined && typeof body.includeFullTimeline !== "boolean")
     return res.status(400).json({ error: { code: "BAD_REQUEST", message: "includeFullTimeline must be a boolean" } });
   const includeFullTimeline = body.includeFullTimeline === true;

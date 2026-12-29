@@ -1,3 +1,4 @@
+import { outsideBacktestRetention, RETENTION_ERROR } from "@/src/modules/market/backtest/retention";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { authenticatedUserId, bodyRecord } from "@/src/modules/bot/infrastructure/http/botApiHelpers";
 import { isMarketInterval, MARKET_INTERVAL_MILLISECONDS } from "@/src/modules/market";
@@ -22,6 +23,8 @@ export const createWorkbenchValidationHandler = (
   if (!Array.isArray(rows) || !Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to)
     return res.status(400).json({ error: { code: "BAD_REQUEST", message: "Rows and a valid ascending date range are required" } });
 
+  if (outsideBacktestRetention(from))
+    return res.status(422).json({ error: { code: "BACKTEST_DATA_EXPIRED", message: RETENTION_ERROR } });
   const results = await Promise.all(rows.map(async (raw): Promise<object> => {
     const row = (bodyRecord(raw) ?? {}) as Partial<RequestedRow>;
     const timeframe = row.timeframe;
