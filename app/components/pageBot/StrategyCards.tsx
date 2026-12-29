@@ -42,7 +42,7 @@ function StrategyCard({ strategy, stats, paperCount }: { strategy: StrategyDto; 
   return (
     <article className="flex w-[min(19rem,88%)] shrink-0 snap-start flex-col gap-4 rounded-2xl border border-slate-700 bg-slate-900 p-4 sm:w-auto">
       <header className="flex min-w-0 items-start justify-between gap-2">
-        <h3 className="break-words text-lg font-bold">{name}</h3>
+        <h3 className="break-words"><Link href={href} className="text-lg font-bold text-cyan-300 hover:underline">{name}</Link></h3>
         <span className="shrink-0 font-mono text-xs text-slate-400">v{strategy.versions.at(-1)?.version ?? "—"}</span>
       </header>
       {template && <span className="self-start rounded-md bg-cyan-950 px-2 py-1 text-xs font-semibold text-cyan-200">{template}</span>}

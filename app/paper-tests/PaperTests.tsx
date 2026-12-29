@@ -10,6 +10,7 @@ type PaperTest = {
   id: string; name: string; pairSymbol: string; assignedBudget: string;
   amountPerPosition: string; maxOpenPositions: number; strategyVersionId: string;
   timeframe: string; status: "DRAFT" | "ACTIVE" | "EXIT_ONLY" | "INACTIVE" | "ARCHIVED";
+  openCount: number; totalCount: number; quantityDecimals: number;
   cash: string; equity: string; realizedPnl: string; unrealizedPnl: string;
   updatedAt: string; archivedAt: string | null;
   lastCheckedAt: string | null; lastDecision: string | null;
@@ -40,7 +41,9 @@ function Figure({ label, children }: { label: string; children: ReactNode }) {
   return <div className="min-w-0 break-words"><dt className="text-xs opacity-70">{label}</dt><dd className="font-semibold tabular-nums">{children}</dd></div>;
 }
 
-function PositionCard({ position: p, pair }: { position: PaperPosition; pair: string }) {
+const usdc = (value: string | Big) => `${new Big(value).toFixed(2)} USDC`;
+
+function PositionCard({ position: p, pair, decimals }: { position: PaperPosition; pair: string; decimals: number }) {
   return <article className="relative min-w-0 rounded-xl bg-white py-3 pl-5 pr-3 text-gray-900 shadow">
     <span className={`absolute bottom-2 left-1 top-2 w-1 rounded-full ${p.status === "OPEN" ? "bg-green-500" : "bg-slate-500"}`} />
     <header className="mb-2 flex items-center justify-between gap-2">
@@ -49,13 +52,13 @@ function PositionCard({ position: p, pair }: { position: PaperPosition; pair: st
     </header>
     <dl className="grid grid-cols-2 gap-2 text-sm">
       <Figure label="Bought">{new Date(p.openedAt).toLocaleString()}</Figure>
-      <Figure label="Quantity">{p.quantity}</Figure>
-      <Figure label="Buy price">{p.entryPrice} USDC</Figure>
-      <Figure label="Buy fee">{p.entryFee} USDC</Figure>
+      <Figure label="Quantity">{new Big(p.quantity).toFixed(Math.min(18, Math.max(0, decimals)))}</Figure>
+      <Figure label="Buy price">{usdc(p.entryPrice)}</Figure>
+      <Figure label="Buy fee">{usdc(p.entryFee)}</Figure>
       {p.closedAt && <Figure label="Sold">{new Date(p.closedAt).toLocaleString()}</Figure>}
-      {p.exitPrice !== null && <Figure label="Sell price">{p.exitPrice} USDC</Figure>}
-      {p.exitFee !== null && <Figure label="Sell fee">{p.exitFee} USDC</Figure>}
-      {p.pnl !== null && <Figure label="Profit / loss">{p.pnl} USDC</Figure>}
+      {p.exitPrice !== null && <Figure label="Sell price">{usdc(p.exitPrice)}</Figure>}
+      {p.exitFee !== null && <Figure label="Sell fee">{usdc(p.exitFee)}</Figure>}
+      {p.pnl !== null && <Figure label="Profit / loss">{usdc(p.pnl)}</Figure>}
     </dl>
   </article>;
 }
@@ -203,14 +206,15 @@ export default function PaperTests({ id }: { id?: string }) {
           <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
             <Figure label="Market">{test.pairSymbol} · {test.timeframe}</Figure>
             <Figure label="Strategy">{version ? `${version.name} · v${version.version}` : test.strategyVersionId}</Figure>
+            <Figure label="Transactions (open / total)">{test.openCount}/{test.totalCount}</Figure>
             <Figure label="Max open positions">{test.maxOpenPositions}</Figure>
-            <Figure label="Initial budget">{test.assignedBudget} USDC</Figure>
-            <Figure label="Per trade">{test.amountPerPosition} USDC</Figure>
-            <Figure label="Available balance">{test.cash} USDC</Figure>
-            <Figure label="Open position value">{new Big(test.equity).minus(test.cash).toString()} USDC</Figure>
-            <Figure label="Equity">{test.equity} USDC</Figure>
-            <Figure label="Realized profit / loss">{test.realizedPnl} USDC</Figure>
-            <Figure label="Unrealized profit / loss">{test.unrealizedPnl} USDC</Figure>
+            <Figure label="Initial budget">{usdc(test.assignedBudget)}</Figure>
+            <Figure label="Per trade">{usdc(test.amountPerPosition)}</Figure>
+            <Figure label="Available balance">{usdc(test.cash)}</Figure>
+            <Figure label="Open position value">{usdc(new Big(test.equity).minus(test.cash))}</Figure>
+            <Figure label="Equity">{usdc(test.equity)}</Figure>
+            <Figure label="Realized profit / loss">{usdc(test.realizedPnl)}</Figure>
+            <Figure label="Unrealized profit / loss">{usdc(test.unrealizedPnl)}</Figure>
           </dl>
           {(active || test.status === "EXIT_ONLY") && <p className="text-sm text-slate-300">
             {test.lastCheckedAt ? `Last market check: ${new Date(test.lastCheckedAt).toLocaleString()}` : "Waiting for the paper worker’s first market check."}
@@ -227,7 +231,7 @@ export default function PaperTests({ id }: { id?: string }) {
     {id && tests[0] && <section>
       <h2 className="mb-3 text-xl font-bold">Transactions</h2>
       {!positions.length ? <p className="text-slate-300">No simulated transactions yet.</p> :
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{positions.map((position) => <PositionCard key={position.id} position={position} pair={tests[0].pairSymbol} />)}</div>}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{positions.map((position) => <PositionCard key={position.id} position={position} pair={tests[0].pairSymbol} decimals={tests[0].quantityDecimals} />)}</div>}
     </section>}
   </main>;
 }

@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { defaultDynamicBreakout } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
-import { defaultBreakoutRetest } from "@/src/modules/strategy/domain/BreakoutRetest";
 import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
 import { validateStrategyDefinition, type StrategyDefinitionV1, type StrategyValidationIssue } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { StrategyRuleNode } from "./StrategyRuleNode";
@@ -36,12 +35,11 @@ export function StrategyRuleBuilder({ definition, onChange, json, onJsonChange, 
             const next = { ...definition };
             delete next.breakoutRetest;
             delete next.dynamicBreakout;
-            if (event.target.value === "fixed") next.breakoutRetest = { ...defaultBreakoutRetest };
             if (event.target.value === "dynamic") next.dynamicBreakout = { ...defaultDynamicBreakout };
             onChange(next);
           }}>
           <option value="rules">Indicator rules</option>
-          <option value="fixed">Fixed-price breakout and retest (Paper Test)</option>
+          {definition.breakoutRetest && <option value="fixed" disabled>Fixed-price breakout and retest (legacy)</option>}
           <option value="dynamic">Dynamic breakout and retest (ATR)</option>
         </select>
       </label>
@@ -54,11 +52,11 @@ export function StrategyRuleBuilder({ definition, onChange, json, onJsonChange, 
               onChange={(event) => onChange({ ...definition, dynamicBreakout: { ...definition.dynamicBreakout!,
                 [field]: Number(event.target.value) } })} /></label>)}
         {([["entryAtr", "Entry band width (× ATR)"], ["stopAtr", "Stop below breakout (× ATR)"],
-          ["targetAtr", "Target above breakout (× ATR)"], ["entryCutoff", "Entry cutoff"],
-          ["exitCutoff", "Exit cutoff"], ["timeZone", "Time zone"]] as const)
+          ["targetAtr", "Target above breakout (× ATR)"], ["entryCutoff", "Entry cutoff (optional)"],
+          ["exitCutoff", "Exit cutoff (optional)"], ["timeZone", "Time zone (optional, defaults to UTC)"]] as const)
           .map(([field, label]) => <label key={field} className="flex flex-col gap-2 text-sm">{label}
             <input className={input} type={field.endsWith("Cutoff") ? "time" : "text"}
-              value={definition.dynamicBreakout![field]} onChange={(event) => onChange({
+              value={definition.dynamicBreakout![field] ?? ""} onChange={(event) => onChange({
                 ...definition, dynamicBreakout: { ...definition.dynamicBreakout!, [field]: event.target.value },
               })} /></label>)}
       </div>}

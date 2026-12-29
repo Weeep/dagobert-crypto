@@ -6,7 +6,7 @@ import { breakoutRetestExit, localTime, type BreakoutRetestConfig } from "./Brea
 export type DynamicBreakoutConfig = {
   lookbackCandles: number; atrPeriod: number; expiryCandles: number;
   entryAtr: string; stopAtr: string; targetAtr: string;
-  entryCutoff: string; exitCutoff: string; timeZone: string;
+  entryCutoff?: string; exitCutoff?: string; timeZone?: string;
 };
 
 export const defaultDynamicBreakout: DynamicBreakoutConfig = {
@@ -18,16 +18,19 @@ export const defaultDynamicBreakout: DynamicBreakoutConfig = {
 export function isDynamicBreakoutConfig(value: unknown): value is DynamicBreakoutConfig {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const c = value as DynamicBreakoutConfig;
-  if (Object.keys(c).length !== Object.keys(defaultDynamicBreakout).length) return false;
+  if (Object.keys(c).some(key => !Object.hasOwn(defaultDynamicBreakout, key))) return false;
   if (![[c.lookbackCandles, 500], [c.atrPeriod, 500], [c.expiryCandles, 100]]
     .every(([n, limit]) => Number.isInteger(n) && n >= 1 && n <= limit)) return false;
   if (![c.entryAtr, c.stopAtr, c.targetAtr].every(n => typeof n === "string" &&
     /^\d{1,2}(?:\.\d{1,8})?$/.test(n) && new Big(n).gt(0))) return false;
   if (!new Big(c.entryAtr).lt(c.targetAtr)) return false;
   const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-  if (typeof c.entryCutoff !== "string" || typeof c.exitCutoff !== "string" || !time.test(c.entryCutoff) ||
-      !time.test(c.exitCutoff) || c.entryCutoff >= c.exitCutoff || typeof c.timeZone !== "string" || !c.timeZone) return false;
-  try { new Intl.DateTimeFormat("en", { timeZone: c.timeZone }); } catch { return false; }
+  const validTime = (value: unknown) => value === undefined || value === "" ||
+    (typeof value === "string" && time.test(value));
+  if (!validTime(c.entryCutoff) || !validTime(c.exitCutoff) ||
+      (c.entryCutoff && c.exitCutoff && c.entryCutoff >= c.exitCutoff) ||
+      (c.timeZone !== undefined && typeof c.timeZone !== "string")) return false;
+  try { new Intl.DateTimeFormat("en", { timeZone: c.timeZone || "UTC" }); } catch { return false; }
   return true;
 }
 
@@ -92,7 +95,7 @@ export function advanceDynamicSetup(config: SetupParameters, setup: DynamicSetup
 
 export function dynamicEntryReason(config: DynamicBreakoutConfig, setup: DynamicSetup | null,
   now: Date, price?: string): string {
-  if (localTime(now, config.timeZone).time >= config.entryCutoff) return "ENTRY_CUTOFF";
+  if (config.entryCutoff && localTime(now, config.timeZone || "UTC").time >= config.entryCutoff) return "ENTRY_CUTOFF";
   if (!setup || now.getTime() >= setup.expiresAt) return "WAITING_FOR_BREAKOUT";
   if (setup.retestAt === null || now.getTime() < setup.retestAt) return "WAITING_FOR_RETEST";
   if (price !== undefined && (new Big(price).lt(setup.entryLow) || new Big(price).gt(setup.entryHigh)))

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Candle } from "../../src/modules/market/domain/Candle";
-import { advanceDynamicSetup, defaultDynamicBreakout, dynamicEntryReason, isDynamicBreakoutConfig }
+import { advanceDynamicSetup, defaultDynamicBreakout, dynamicEntryReason, dynamicExit, isDynamicBreakoutConfig }
   from "../../src/modules/strategy/domain/DynamicBreakoutRetest";
 import { validateStrategyDefinition, type StrategyDefinitionV1 } from "../../src/modules/strategy/domain/StrategyDefinition";
 import { runHistoricalBacktest } from "../../src/modules/bot/domain/HistoricalBacktestRunner";
@@ -162,4 +162,19 @@ test("minute backtest and Paper Test execute a position exit between signal cand
   assert.deepEqual(backtest.fills.map(({ side, price }) => [side, price]), [["BUY", "100"], ["SELL", "103"]]);
   assert.deepEqual(backtest.fills.map(({ decisionCandleId: _id, ...fill }) => fill), [...buy.fills, ...sell.fills]);
   assert.equal(backtest.portfolio.cash, sell.portfolio.cash);
+});
+
+test("dynamic template supports clearing either cutoff and timezone", () => {
+  const { entryCutoff: _entry, exitCutoff: _exit, timeZone: _zone, ...optional } = config;
+  assert.equal(validateStrategyDefinition({ ...definition, dynamicBreakout: optional }).ok, true);
+  assert.equal(validateStrategyDefinition({ ...definition, dynamicBreakout: {
+    ...optional, entryCutoff: "", exitCutoff: "", timeZone: "",
+  } }).ok, true);
+  const setup = advanceDynamicSetup(optional, null, history, 2)!;
+  const late = new Date("2026-12-25T23:00:00Z");
+  assert.notEqual(dynamicEntryReason(optional, setup, late), "ENTRY_CUTOFF");
+  assert.equal(dynamicExit(optional, setup, "101", late, at(2)), null);
+  assert.equal(dynamicExit(optional, setup, "107", late, at(2)), "TAKE_PROFIT");
+  assert.equal(dynamicExit({ ...optional, exitCutoff: "20:00" }, setup, "101", late, at(2)), "TIME_EXIT");
+  assert.equal(dynamicEntryReason({ ...optional, entryCutoff: "20:00" }, setup, late), "ENTRY_CUTOFF");
 });

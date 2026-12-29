@@ -62,12 +62,15 @@ export function evaluateBreakoutRetest(config: BreakoutRetestConfig, candles: re
   return { canEnter: true, reason: "BREAKOUT_RETEST_CONFIRMED", retestCloseTime };
 }
 
-export function breakoutRetestExit(config: BreakoutRetestConfig, bid: string, now: Date,
+export function breakoutRetestExit(config: Pick<BreakoutRetestConfig, "stopLoss" | "takeProfit"> &
+  Partial<Pick<BreakoutRetestConfig, "exitCutoff" | "timeZone">>, bid: string, now: Date,
   openedAt?: Date): "STOP_LOSS" | "TAKE_PROFIT" | "TIME_EXIT" | null {
   const price = new Big(bid);
   if (price.lte(config.stopLoss)) return "STOP_LOSS";
   if (price.gte(config.takeProfit)) return "TAKE_PROFIT";
-  const session = localTime(now, config.timeZone);
+  if (!config.exitCutoff) return null;
+  const zone = config.timeZone || "UTC";
+  const session = localTime(now, zone);
   return session.time >= config.exitCutoff || (openedAt &&
-    localTime(openedAt, config.timeZone).day !== session.day) ? "TIME_EXIT" : null;
+    localTime(openedAt, zone).day !== session.day) ? "TIME_EXIT" : null;
 }

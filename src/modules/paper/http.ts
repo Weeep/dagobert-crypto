@@ -13,10 +13,12 @@ function money(v: unknown) {
   return /^\d{1,20}(?:\.\d{1,18})?$/.test(s) ? new Prisma.Decimal(s) : null;
 }
 
-function summary(row: PaperTest & { positions: PaperPosition[] }) {
+function summary(row: PaperTest & { positions: PaperPosition[]; _count: { positions: number }; pair: { decimals: number } }) {
+  let openCount = 0;
   let openValue = new Prisma.Decimal(0), unrealized = new Prisma.Decimal(0);
   for (const p of row.positions) {
     if (p.status !== "OPEN") continue;
+    openCount++;
     const value = p.quantity.mul(row.lastMarkPrice ?? p.entryPrice);
     openValue = openValue.plus(value);
     unrealized = unrealized.plus(value.minus(p.entryNotional).minus(p.entryFee));
@@ -29,6 +31,7 @@ function summary(row: PaperTest & { positions: PaperPosition[] }) {
   return { lastCheckedAt, lastDecision: typeof worker?.lastDecision === "string" ? worker.lastDecision : null,
     id, name, pairSymbol, assignedBudget: assignedBudget.toString(), amountPerPosition: amountPerPosition.toString(),
     maxOpenPositions, strategyVersionId, timeframe, status, cash: cash.toString(),
+    openCount, totalCount: row._count.positions, quantityDecimals: row.pair.decimals,
     equity: cash.plus(openValue).toString(), realizedPnl: realizedPnl.toString(), unrealizedPnl: unrealized.toString(),
     updatedAt: updatedAt.toISOString(), archivedAt: archivedAt?.toISOString() ?? null };
 }
@@ -39,7 +42,8 @@ function position(p: PaperPosition) {
     pnl: p.pnl?.toString() ?? null, entryFee: p.entryFee.toString(), exitFee: p.exitFee?.toString() ?? null };
 }
 
-const openPositions = { positions: { where: { status: "OPEN" as const } } };
+const summaryRelations = { _count: { select: { positions: true } }, pair: { select: { decimals: true } } };
+const openPositions = { ...summaryRelations, positions: { where: { status: "OPEN" as const } } };
 export async function paperTestsHandler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== "GET" && req.method !== "POST") {
     res.setHeader("Allow", "GET, POST");
@@ -97,7 +101,7 @@ export async function paperTestHandler(req: NextApiRequest, res: NextApiResponse
     if (!uuid.test(id)) return fail(res, 404, "Paper test not found");
     if (req.method === "GET") {
       const found = await prisma.paperTest.findFirst({ where: { id, userId },
-        include: { positions: { orderBy: [{ openedAt: "desc" }, { id: "asc" }] } } });
+        include: { ...summaryRelations, positions: { orderBy: [{ openedAt: "desc" }, { id: "asc" }] } } });
       if (!found) return fail(res, 404, "Paper test not found");
       return res.status(200).json({ test: summary(found), positions: found.positions.map(position) });
     }

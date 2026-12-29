@@ -25,8 +25,7 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
       },
     },
     dynamicBreakout: { type: "object", additionalProperties: false,
-      required: ["lookbackCandles", "atrPeriod", "expiryCandles", "entryAtr", "stopAtr", "targetAtr",
-        "entryCutoff", "exitCutoff", "timeZone"],
+      required: ["lookbackCandles", "atrPeriod", "expiryCandles", "entryAtr", "stopAtr", "targetAtr"],
       properties: {
         lookbackCandles: { type: "integer", minimum: 1, maximum: 500 },
         atrPeriod: { type: "integer", minimum: 1, maximum: 500 },
@@ -34,9 +33,9 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
         entryAtr: { $ref: "#/$defs/atrMultiple" },
         stopAtr: { $ref: "#/$defs/atrMultiple" },
         targetAtr: { $ref: "#/$defs/atrMultiple" },
-        entryCutoff: { $ref: "#/$defs/sessionTime" },
-        exitCutoff: { $ref: "#/$defs/sessionTime" },
-        timeZone: { type: "string", minLength: 1 },
+        entryCutoff: { anyOf: [{ $ref: "#/$defs/sessionTime" }, { const: "" }] },
+        exitCutoff: { anyOf: [{ $ref: "#/$defs/sessionTime" }, { const: "" }] },
+        timeZone: { type: "string" },
       },
     },
     entryPolicy: { type: "object", additionalProperties: false, required: ["trigger"], properties: {
