@@ -39,7 +39,7 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
       },
     },
     entryPolicy: { type: "object", additionalProperties: false, required: ["trigger"], properties: {
-      trigger: { enum: ["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE"] },
+      trigger: { enum: ["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE", "ONCE_PER_SETUP"] },
       cooldownCandles: { type: "integer", minimum: 0 },
     } },
   },
@@ -102,6 +102,7 @@ export const STRATEGY_DEFINITION_V1_JSON_SCHEMA = {
         atrPeriod: { type: "integer", minimum: 1, maximum: 500 },
         entryMinAtrOffset: { type: "number", minimum: 0 },
         entryMaxAtrOffset: { type: "number", minimum: 0 },
+        invalidateAtAtrOffset: { type: "number", exclusiveMinimum: 0 },
       } },
     atrExit: { type: "object", additionalProperties: false, required: ["indicator", "operator", "value"],
       properties: {

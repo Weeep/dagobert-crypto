@@ -1,4 +1,4 @@
-import { advanceAtrRetest, atrEntryReady, breakoutRetestRule } from "@/src/modules/strategy/domain/AtrRetestRules";
+import { advanceAtrRetest, atrEntryReady, atrInvalidatedAtPrice, breakoutRetestRule } from "@/src/modules/strategy/domain/AtrRetestRules";
 import type { Candle } from "@/src/modules/market";
 import Big from "big.js";
 import { advanceDynamicSetup, dynamicEntryReason, dynamicExit, type DynamicSetup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
@@ -206,7 +206,9 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
 
     if (pending?.side === "BUY") {
       retainPendingDecision(pending);
-      const blocked = pending.levels && dynamicConfig
+      const invalidated = atrRule && atrInvalidatedAtPrice(atrRule, pending.levels, candle.open);
+      if (invalidated) setup = null;
+      const blocked = invalidated ? "ATR_SETUP_INVALIDATED" : pending.levels && dynamicConfig
         ? dynamicEntryReason(dynamicConfig, pending.levels, candle.openTime, candle.open)
         : pending.levels && !atrEntryReady(pending.levels, candle.openTime.getTime(), candle.open)
           ? "OUTSIDE_ATR_ENTRY_BAND" : "BREAKOUT_RETEST_CONFIRMED";
@@ -287,15 +289,16 @@ function* historicalBacktestSteps(input: HistoricalBacktestInput): Generator<His
       evaluation = evaluateValidatedHistoricalStrategy({
         definition: input.definition, candles: input.candles, candleIndex: index,
         indicatorCache, evaluatedCandle: candle, position,
-        atrRetestReady: Boolean(atrRule && setup && setup.breakoutAt !== tradedBreakoutAt &&
-          atrEntryReady(setup, candle.closeTime.getTime() + 1)),
+        atrRetestReady: Boolean(atrRule && setup && (input.definition.entryPolicy?.trigger === "ONCE_PER_SETUP" ||
+          setup.breakoutAt !== tradedBreakoutAt) && atrEntryReady(setup, candle.closeTime.getTime() + 1)),
       });
     }
     let executionOutcome: HistoricalBacktestDecision["executionOutcome"] = "HOLD";
     let executionReason = evaluation.reasonCode;
     let executionEvent: { type: HistoricalBacktestEvent["eventType"]; payload: unknown } | null = null;
     const entryTrigger = applyEntryTriggerPolicy(input.definition.entryPolicy, entryTriggerState,
-      evaluation.entry.matched, index);
+      evaluation.entry.matched, index, atrRule && setup
+        ? { id: setup.breakoutAt, lastFilledId: tradedBreakoutAt } : undefined);
     entryTriggerState = entryTrigger.state;
     if (evaluation.action === "BUY" && !dynamicConfig && !entryTrigger.allowed) {
       executionOutcome = "ENTRY_SUPPRESSED";

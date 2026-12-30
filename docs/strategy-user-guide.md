@@ -301,6 +301,16 @@ the setup. A confirmed setup can enter once, within the inclusive price band
 from `entryMinAtrOffset` to `entryMaxAtrOffset` above the breakout level, measured
 in locked ATR. Backtest checks the next open and Paper Test checks the ask.
 
+Optionally set `invalidateAtAtrOffset` above the maximum entry offset. A setup
+is discarded if the closed strategy candle high or the minute execution price
+reaches this level before entry. The level is measured from the breakout
+reference using the locked ATR. For example, set it to `2` to discard the
+setup at +2 ATR.
+
+Use `entryPolicy.trigger: "ONCE_PER_SETUP"` to allow one successful fill per
+breakout setup. An outside-band price or rejected order does not consume the
+setup. This policy requires a guaranteed `BREAKOUT_RETEST_ATR` entry.
+
 `BREAKOUT_ATR_DISTANCE` measures (close − locked breakout level) / locked ATR.
 `POSITION_RETURN_ATR` measures (close − executed entry price) / locked ATR.
 Both are exit-only and compare a signed ATR multiple with `LT`, `LTE`, `GT` or

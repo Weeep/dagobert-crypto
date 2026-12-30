@@ -28,10 +28,15 @@ export function advanceAtrRetest(rule: AtrRetestCondition, setup: DynamicSetup |
     lookbackCandles: rule.breakoutLookbackCandles, atrPeriod: rule.atrPeriod,
     expiryCandles: rule.retestWindowCandles, entryAtr: String(rule.entryMaxAtrOffset),
     entryMinAtr: rule.entryMinAtrOffset,
+    targetAtr: rule.invalidateAtAtrOffset?.toString(),
   }, setup, candles, index);
 }
 
 export function atrEntryReady(setup: DynamicSetup | null | undefined, at: number, price?: string) {
   return Boolean(setup && setup.retestAt !== null && at >= setup.retestAt && at < setup.expiresAt &&
     (price === undefined || (new Big(price).gte(setup.entryLow) && new Big(price).lte(setup.entryHigh))));
+}
+
+export function atrInvalidatedAtPrice(rule: AtrRetestCondition, setup: DynamicSetup | null | undefined, price: string) {
+  return rule.invalidateAtAtrOffset !== undefined && !!setup && new Big(price).gte(setup.takeProfit);
 }

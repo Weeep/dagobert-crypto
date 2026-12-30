@@ -178,3 +178,31 @@ test("dynamic template supports clearing either cutoff and timezone", () => {
   assert.equal(dynamicExit({ ...optional, exitCutoff: "20:00" }, setup, "101", late, at(2)), "TIME_EXIT");
   assert.equal(dynamicEntryReason({ ...optional, entryCutoff: "20:00" }, setup, late), "ENTRY_CUTOFF");
 });
+
+test("template and ATR rules match minute fills with target invalidation and once-per-setup", async () => {
+  const { runMinuteBacktest } = await import("@/src/modules/bot/domain/MinuteBacktestRunner");
+  const ruleDefinition: StrategyDefinitionV1 = { ...atrRules, entryPolicy: { trigger: "ONCE_PER_SETUP" },
+    entry: { indicator: "BREAKOUT_RETEST_ATR", breakoutLookbackCandles: 2, retestWindowCandles: 2,
+      atrPeriod: 2, entryMinAtrOffset: 0, entryMaxAtrOffset: 0.25, invalidateAtAtrOffset: 2 },
+    exit: { any: [{ indicator: "BREAKOUT_ATR_DISTANCE", operator: "LTE", value: -1 },
+      { indicator: "BREAKOUT_ATR_DISTANCE", operator: "GTE", value: 2 }] },
+  };
+  assert.equal(validateStrategyDefinition(ruleDefinition).ok, true);
+  assert.equal(validateStrategyDefinition({ ...ruleDefinition, entry: rule, exit: rule }).ok, false);
+  const run = (def: StrategyDefinitionV1, hitBeforeRetest: boolean) => {
+    async function* prices() {
+      for (let i = 0; i < 32; i++) {
+        yield { openTime: new Date(+at(2) + i * 60_000),
+          close: i === 30 ? "100.5" : i === 31 ? "108" : i === 16 && hitBeforeRetest ? "107" : "102" };
+      }
+    }
+    return runMinuteBacktest({ definition: def, execution, candles: history,
+      backtestFrom: at(2), backtestTo: new Date(+at(2) + 32 * 60_000 - 1) }, prices());
+  };
+  for (const hit of [false, true]) {
+    const template = await run(definition, hit);
+    const indicator = await run(ruleDefinition, hit);
+    assert.deepEqual(indicator.fills, template.fills);
+    assert.deepEqual(indicator.fills.map(({ side, price }) => [side, price]), hit ? [] : [["BUY", "100.5"], ["SELL", "108"]]);
+  }
+});

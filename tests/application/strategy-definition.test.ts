@@ -51,7 +51,7 @@ describe("strategy definition v1", () => {
     assert.deepEqual(STRATEGY_DEFINITION_V1_JSON_SCHEMA.$defs.emaCrossConfirmation.required,
       ["indicator", "period", "direction", "confirmationCandles"]);
     assert.deepEqual(STRATEGY_DEFINITION_V1_JSON_SCHEMA.properties.entryPolicy.properties.trigger.enum,
-      ["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE"]);
+      ["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE", "ONCE_PER_SETUP"]);
     assert.deepEqual(STRATEGY_DEFINITION_V1_JSON_SCHEMA.$defs.positionReturnPct.properties.operator.enum,
       ["LT", "LTE", "GT", "GTE"]);
     assert.deepEqual(STRATEGY_DEFINITION_V1_JSON_SCHEMA.$defs.rsi.properties.operator.enum,

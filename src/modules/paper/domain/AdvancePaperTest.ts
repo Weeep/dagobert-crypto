@@ -1,4 +1,4 @@
-import { advanceAtrRetest, atrEntryReady, breakoutRetestRule } from "@/src/modules/strategy/domain/AtrRetestRules";
+import { advanceAtrRetest, atrEntryReady, atrInvalidatedAtPrice, breakoutRetestRule } from "@/src/modules/strategy/domain/AtrRetestRules";
 import Big from "big.js";
 import {
   closeSelectedBacktestPositions, fillBacktestEntry, reserveBacktestEntry,
@@ -164,8 +164,10 @@ export function advancePaperTest(input: PaperAdvanceInput) {
         if (newCandle && c.openTime.getTime() > (last ?? -Infinity) && c.closeTime.getTime() + 1 >= activation)
           setup = advanceAtrRetest(atrRule, setup, candles, i);
       }
+      if (atrInvalidatedAtPrice(atrRule, setup, quote.ask)) setup = null;
       state.dynamicSetup = setup;
-      atrReady = Boolean(setup && setup.breakoutAt !== state.lastBreakoutEntry &&
+      atrReady = Boolean(setup && (definition.entryPolicy?.trigger === "ONCE_PER_SETUP" ||
+        setup.breakoutAt !== state.lastBreakoutEntry) &&
         atrEntryReady(setup, observed, quote.ask));
       state.dynamicPositionLevels = { ...state.dynamicPositionLevels };
     }
@@ -203,7 +205,8 @@ export function advancePaperTest(input: PaperAdvanceInput) {
       const trigger = applyEntryTriggerPolicy(definition.entryPolicy, {
         previousEntryMatched: state.previousEntryMatched ?? false,
         lastEntryFillIndex: state.lastEntryFillIndex ?? null,
-      }, evaluation.entry.matched, latest / intervalMs);
+      }, evaluation.entry.matched, latest / intervalMs, atrRule && state.dynamicSetup
+        ? { id: state.dynamicSetup.breakoutAt, lastFilledId: state.lastBreakoutEntry } : undefined);
       if (canEvaluateEntry) state.previousEntryMatched = trigger.state.previousEntryMatched;
       decision = evaluation.reasonCode;
       enter = canEvaluateEntry && evaluation.action === "BUY" && trigger.allowed && candle.closeTime.getTime() + 1 >= activation;

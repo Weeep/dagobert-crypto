@@ -155,6 +155,15 @@ export function StrategyRuleNode({ condition, root, path, label, onChange, remov
             {title}<input type="number" className={inputClass} value={condition[field]} min={min} max={max}
               step={max ? 1 : "any"} onChange={(event) => replace({ ...condition, [field]: Number(event.target.value) })} />
           </label>)}
+          <label className="grid gap-1 text-sm">Invalidate before entry at offset (ATR, optional)
+            <input type="number" step="any" min={0} className={inputClass} value={condition.invalidateAtAtrOffset ?? ""}
+              onChange={(event) => {
+                const next = { ...condition };
+                if (event.target.value === "") delete next.invalidateAtAtrOffset;
+                else next.invalidateAtAtrOffset = Number(event.target.value);
+                replace(next);
+              }} />
+          </label>
         </div>}
       {"indicator" in condition && (condition.indicator === "BREAKOUT_ATR_DISTANCE" || condition.indicator === "POSITION_RETURN_ATR") &&
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

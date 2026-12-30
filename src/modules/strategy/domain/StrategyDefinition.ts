@@ -8,7 +8,7 @@ export const MAX_STRATEGY_NODES = 100;
 
 export type ComparisonOperator = "LT" | "LTE" | "GT" | "GTE";
 export type RsiOperator = ComparisonOperator | "CROSS_ABOVE" | "CROSS_BELOW";
-export type EntryTrigger = "EVERY_MATCHING_CANDLE" | "ON_FALSE_TO_TRUE";
+export type EntryTrigger = "EVERY_MATCHING_CANDLE" | "ON_FALSE_TO_TRUE" | "ONCE_PER_SETUP";
 export type EntryPolicy = { trigger: EntryTrigger; cooldownCandles?: number };
 export type RsiCondition = { indicator: "RSI"; period: number; operator: RsiOperator; value: number };
 export type PositionReturnPctCondition = {
@@ -60,6 +60,7 @@ export type AtrRetestCondition = {
   atrPeriod: number;
   entryMinAtrOffset: number;
   entryMaxAtrOffset: number;
+  invalidateAtAtrOffset?: number;
 };
 
 type AtrComparison = { operator: ComparisonOperator; value: number };
@@ -141,7 +142,7 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
     else {
       const keys = value.entryPolicy.cooldownCandles === undefined ? ["trigger"] : ["trigger", "cooldownCandles"];
       if (!exactKeys(value.entryPolicy, keys)) issue("$.entryPolicy", "PROPERTIES", "entryPolicy contains unsupported properties");
-      if (!["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE"].includes(value.entryPolicy.trigger as string))
+      if (!["EVERY_MATCHING_CANDLE", "ON_FALSE_TO_TRUE", "ONCE_PER_SETUP"].includes(value.entryPolicy.trigger as string))
         issue("$.entryPolicy.trigger", "VALUE", "entryPolicy trigger is unsupported");
       if (value.entryPolicy.cooldownCandles !== undefined &&
           (!Number.isSafeInteger(value.entryPolicy.cooldownCandles) || (value.entryPolicy.cooldownCandles as number) < 0))
@@ -218,7 +219,8 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
       } else if (candidate.indicator === "BREAKOUT_RETEST_ATR") {
         if (positionConditionsAllowed) issue(path, "ENTRY_ONLY", "BREAKOUT_RETEST_ATR is entry-only");
         if (!exactKeys(candidate, ["indicator", "breakoutLookbackCandles", "retestWindowCandles", "atrPeriod",
-          "entryMinAtrOffset", "entryMaxAtrOffset"])) issue(path, "PROPERTIES", "Invalid ATR retest fields");
+          "entryMinAtrOffset", "entryMaxAtrOffset",
+          ...("invalidateAtAtrOffset" in candidate ? ["invalidateAtAtrOffset"] : [])])) issue(path, "PROPERTIES", "Invalid ATR retest fields");
         for (const [field, max] of [["breakoutLookbackCandles", 500], ["retestWindowCandles", 100], ["atrPeriod", 500]] as const) {
           if (!positiveInteger(candidate[field]) || Number(candidate[field]) > max)
             issue(`${path}.${field}`, "VALUE", `Must be an integer from 1 to ${max}`);
@@ -226,6 +228,9 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
         if (!nonNegativeNumber(candidate.entryMinAtrOffset) || !nonNegativeNumber(candidate.entryMaxAtrOffset) ||
             Number(candidate.entryMinAtrOffset) > Number(candidate.entryMaxAtrOffset))
           issue(path, "VALUE", "Entry ATR offsets must be finite, non-negative and in ascending order");
+        if ("invalidateAtAtrOffset" in candidate && (!nonNegativeNumber(candidate.invalidateAtAtrOffset) ||
+            Number(candidate.invalidateAtAtrOffset) <= Number(candidate.entryMaxAtrOffset)))
+          issue(`${path}.invalidateAtAtrOffset`, "VALUE", "Invalidation offset must exceed the maximum entry offset");
       } else if (candidate.indicator === "BREAKOUT_ATR_DISTANCE" || candidate.indicator === "POSITION_RETURN_ATR") {
         if (!positionConditionsAllowed) issue(path, "EXIT_ONLY", "ATR exits are exit-only");
         if (!exactKeys(candidate, ["indicator", "operator", "value"]) ||
@@ -280,6 +285,8 @@ export function validateStrategyDefinition(value: unknown, declaredSchemaVersion
   if (issues.length === 0) {
     const definition = value as StrategyDefinitionV1;
     const rules = breakoutRetestRule(definition.entry);
+    if (definition.entryPolicy?.trigger === "ONCE_PER_SETUP" && rules.length !== 1)
+      issue("$.entryPolicy.trigger", "ATR_SETUP", "ONCE_PER_SETUP requires BREAKOUT_RETEST_ATR in entry");
     if (rules.length > 1 || (rules.length && !guaranteesAtrSetup(definition.entry)))
       issue("$.entry", "ATR_SETUP", "Use one ATR retest condition required by every entry path");
     if (hasAtrExit(definition.exit) && rules.length !== 1)

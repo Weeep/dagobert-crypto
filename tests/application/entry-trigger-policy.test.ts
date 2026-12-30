@@ -30,3 +30,14 @@ test("cooldown suppresses the configured number of close evaluations after a fil
   assert.equal(applyEntryTriggerPolicy({ trigger: "EVERY_MATCHING_CANDLE", cooldownCandles: 2 },
     state, true, 7).allowed, true);
 });
+
+test("ONCE_PER_SETUP rearms by setup identity and only a fill consumes it", () => {
+  const policy = { trigger: "ONCE_PER_SETUP" } as const;
+  const state: EntryTriggerState = { previousEntryMatched: true, lastEntryFillIndex: null };
+  assert.equal(applyEntryTriggerPolicy(policy, state, true, 1).reason, "ENTRY_SETUP_REQUIRED");
+  assert.equal(applyEntryTriggerPolicy(policy, state, true, 1, { id: 100 }).allowed, true);
+  assert.equal(applyEntryTriggerPolicy(policy, state, true, 2, { id: 100 }).allowed, true);
+  assert.equal(applyEntryTriggerPolicy(policy, state, true, 3, { id: 100, lastFilledId: 100 }).reason,
+    "SETUP_ALREADY_TRADED");
+  assert.equal(applyEntryTriggerPolicy(policy, state, true, 4, { id: 200, lastFilledId: 100 }).allowed, true);
+});
