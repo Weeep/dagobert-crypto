@@ -59,3 +59,43 @@ test("fresh candidates stay within the parent band and no later round repeats a 
     }
   }
 });
+
+test("EMA100 RSI pullback exposes the numeric fields of each entry and exit rule", () => {
+  const definition: StrategyDefinitionV1 = {
+    schemaVersion: 1,
+    name: "Bullish EMA100 RSI Pullback",
+    entry: { all: [
+      { indicator: "MARKET_REGIME", value: "BULLISH" },
+      { indicator: "EMA_SLOPE", period: 100, operator: "GT", value: 0, lookbackCandles: 12 },
+      { indicator: "EMA_DEVIATION_PCT", period: 100, operator: "GT", value: 0 },
+      { indicator: "EMA_DEVIATION_PCT", period: 100, operator: "LTE", value: 2 },
+      { indicator: "RSI", period: 14, operator: "LT", value: 45 },
+    ] },
+    exit: { any: [
+      { indicator: "POSITION_RETURN_PCT", operator: "GTE", value: 4 },
+      { indicator: "POSITION_RETURN_PCT", operator: "LTE", value: -2 },
+      { indicator: "MARKET_REGIME", value: "BEARISH" },
+    ] },
+    entryPolicy: { trigger: "ON_FALSE_TO_TRUE" },
+  };
+  assert.equal(validateStrategyDefinition(definition).ok, true);
+  const fields = trainingParameters(definition);
+  assert.deepEqual(Object.fromEntries(fields.map(field => [field.key, field.value])), {
+    "entry.all.1.period": 100,
+    "entry.all.1.value": 0,
+    "entry.all.1.lookbackCandles": 12,
+    "entry.all.2.period": 100,
+    "entry.all.2.value": 0,
+    "entry.all.3.period": 100,
+    "entry.all.3.value": 2,
+    "entry.all.4.period": 14,
+    "entry.all.4.value": 45,
+    "exit.any.0.value": 4,
+    "exit.any.1.value": -2,
+  });
+  assert.equal(fields.find(field => field.key === "entry.all.2.value")?.operator, "GT");
+  assert.equal(fields.find(field => field.key === "entry.all.3.value")?.operator, "LTE");
+  assert.equal(fields.find(field => field.key === "entry.all.4.value")?.indicator, "RSI");
+  const steps = Object.fromEntries(fields.map(field => [field.key, field.step]));
+  assert.equal(roundCandidates(definition, steps, 137, 0, { mutationParameters: 3 }).length, 20);
+});

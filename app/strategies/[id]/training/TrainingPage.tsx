@@ -44,25 +44,59 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return result;
 }
 
+const comparisonSymbols: Record<string, string> = { LT: "<", LTE: "≤", GT: ">", GTE: "≥" };
+const parameterScopes: Record<string, string> = {
+  entry: "Entry", exit: "Exit", entryPolicy: "Entry policy", dynamicBreakout: "Dynamic breakout template",
+};
+
+function parameterGroupName(path: string[]) {
+  const [scope, ...rule] = path;
+  const branch = rule.map(part => /^\d+$/.test(part) ? String(Number(part) + 1) : part.toUpperCase());
+  return [parameterScopes[scope] ?? scope, ...branch].join(" · ");
+}
+
 function MutationFields({ parameters, steps, maximum }: {
   parameters: ReturnType<typeof trainingParameters>;
   steps?: Record<string, number>;
   maximum?: number;
 }) {
+  const groups = new Map<string, typeof parameters>();
+  for (const field of parameters) {
+    const key = field.path.slice(0, -1).join(".");
+    const group = groups.get(key);
+    if (group) group.push(field);
+    else groups.set(key, [field]);
+  }
   return <>
     <h2 className="text-lg font-semibold">Mutation settings</h2>
+    {!parameters.length && <p className="text-sm text-slate-400">This strategy version has no numeric parameters available for training.</p>}
     <p className="text-sm text-slate-400">Each mutation changes up to the selected number of parameters.
       Each round includes three fresh candidates within ±30% of the parent. A step of 0 keeps a parameter fixed.</p>
     <label className="block max-w-xs">Mutation parameters (max)
       <input required className={control} name="mutationParameters" type="number" min="1" max={parameters.length || 1}
         defaultValue={maximum ?? Math.min(DEFAULT_MUTATION_PARAMETERS, parameters.length || 1)} />
     </label>
-    <div className="grid gap-3 sm:grid-cols-2">
-      {parameters.map(field => <label key={field.key} className="min-w-0 break-words text-sm">
-        {field.key}
-        <input required className={control} name={field.key} type="number" step={field.integer ? "1" : "any"} min="0"
-          defaultValue={steps ? steps[field.key] ?? 0 : field.step} />
-      </label>)}
+    <div className="grid gap-3 md:grid-cols-2">
+      {Array.from(groups, ([key, fields]) => {
+        const { indicator, operator, path } = fields[0];
+        return <fieldset key={key} className="min-w-0 space-y-2 rounded-lg border border-slate-700 px-3 pb-3">
+          <legend className="px-1 text-sm font-medium">{parameterGroupName(path.slice(0, -1))}
+            {indicator && <span className="text-cyan-300"> · {indicator}</span>}
+          </legend>
+          {fields.map(field => {
+            const name = field.path.at(-1);
+            const comparison = name === "value" && operator ? comparisonSymbols[operator] ?? operator : "";
+            return <label key={field.key} className="flex items-center justify-between gap-3 text-sm">
+              <span className="min-w-0 break-words">{name} <span className="text-slate-300">{comparison} {field.value}</span></span>
+              <span className="flex items-center gap-2 text-slate-400">
+                <span>Step</span>
+                <input required className={`${control} max-w-24`} name={field.key} type="number" step={field.integer ? "1" : "any"} min="0"
+                  defaultValue={steps ? steps[field.key] ?? 0 : field.step} />
+              </span>
+            </label>;
+          })}
+        </fieldset>;
+      })}
     </div>
   </>;
 }
@@ -89,14 +123,12 @@ export default function TrainingPage({ id }: { id: string }) {
   useEffect(() => {
     const controller = new AbortController();
     const options = { signal: controller.signal };
-    Promise.all([request<{ strategies: StrategyDto[] }>("/api/strategies", options),
+    Promise.all([request<{ strategy: StrategyDto }>(`/api/strategies/${encodeURIComponent(id)}`, options),
       request<{ data: PairDto[] }>("/api/pairs", options)])
-      .then(([{ strategies }, { data }]) => {
+      .then(([{ strategy }, { data }]) => {
         if (controller.signal.aborted) return;
-        const selected = strategies.find(item => item.id === id);
-        if (!selected) throw new Error("Strategy not found.");
         const marked = data.filter(pair => pair.markedForBacktest);
-        setStrategy(selected);
+        setStrategy(strategy);
         setPairs(marked);
         setSymbol(marked.find(pair => pair.pair === "SOLUSDC")?.pair ?? marked[0]?.pair ?? "");
       })
@@ -131,7 +163,7 @@ export default function TrainingPage({ id }: { id: string }) {
   function start(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    void submit("POST", { symbol, timeframe, from: data.get("from"), to: data.get("to"),
+    void submit("POST", { strategyVersionId: latest?.id, symbol, timeframe, from: data.get("from"), to: data.get("to"),
       balance: data.get("balance"), perTrade: data.get("perTrade"), maxOpenPositions: Number(data.get("maxOpenPositions")),
       rounds: Number(data.get("rounds")),
       ...readMutation(data, parameters) });

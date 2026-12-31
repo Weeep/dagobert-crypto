@@ -73,6 +73,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       res.setHeader("Allow", "GET, POST, PATCH");
       return fail(405, "Method not allowed.");
     }
+    if (body?.strategyVersionId !== undefined && body.strategyVersionId !== strategy.versions[0]?.id)
+      return fail(409, "The strategy version changed. Reload the page to load its mutation fields.");
     const definition = validateStrategyDefinition(strategy.versions[0]?.definition);
     if (strategy.archivedAt || !definition.ok) return fail(409, "Choose an active strategy with a valid saved version.");
     const { symbol, timeframe, rounds, from, to, maxOpenPositions, steps, mutationParameters } = body ?? {};

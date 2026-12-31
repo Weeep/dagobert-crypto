@@ -18,21 +18,33 @@ export function candidateKey(definition: StrategyDefinitionV1) {
 }
 
 type Path = string[];
-type Parameter = { key: string; path: Path; value: number; step: number; integer: boolean };
+type Parameter = {
+  key: string;
+  path: Path;
+  value: number;
+  step: number;
+  integer: boolean;
+  indicator?: string;
+  operator?: string;
+};
 const integerFields = new Set(["lookbackCandles", "breakoutLookbackCandles", "retestWindowCandles",
   "expiryCandles", "atrPeriod", "period", "cooldownCandles", "confirmationCandles", "count"]);
 
 export function trainingParameters(definition: StrategyDefinitionV1): Parameter[] {
   const fields: Parameter[] = [];
-  function visit(value: unknown, path: Path) {
+  function visit(value: unknown, path: Path, condition?: Record<string, unknown>) {
     const name = path.at(-1)!;
     const templateNumber = path[0] === "dynamicBreakout" && ["entryAtr", "stopAtr", "targetAtr"].includes(name);
     if (typeof value === "number" || (templateNumber && typeof value === "string")) {
       const integer = integerFields.has(name);
       fields.push({ key: path.join("."), path, value: Number(value), step: integer ?
-        (name.toLowerCase().includes("lookback") ? 5 : 1) : 0.05, integer });
+        (name.toLowerCase().includes("lookback") ? 5 : 1) : 0.05, integer,
+        indicator: typeof condition?.indicator === "string" ? condition.indicator : undefined,
+        operator: typeof condition?.operator === "string" ? condition.operator : undefined,
+      });
     } else if (value && typeof value === "object") {
-      for (const [key, child] of Object.entries(value)) visit(child, [...path, key]);
+      const node = value as Record<string, unknown>;
+      for (const [key, child] of Object.entries(node)) visit(child, [...path, key], node);
     }
   }
   if (definition.dynamicBreakout) visit(definition.dynamicBreakout, ["dynamicBreakout"]);
