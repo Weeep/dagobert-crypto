@@ -41,3 +41,4 @@ require('./api/backtest-anatomy-api.test.ts');
 require('./infrastructure/http-read-repositories.test.ts');
 require("./application/breakout-retest.test.ts");
 require("./application/dynamic-breakout.test.ts");
+require("./application/strategy-training.test.ts");

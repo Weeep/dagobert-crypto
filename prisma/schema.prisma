@@ -242,6 +242,8 @@ model Strategy {
 
   @@unique([userId, name])
   @@index([userId, archivedAt])
+  trainingJobs StrategyTrainingJob[]
+
   @@map("strategies")
 }
 
@@ -610,4 +612,37 @@ model PaperPosition {
 
   @@index([paperTestId, status, openedAt])
   @@map("paper_positions")
+}
+
+enum StrategyTrainingStatus {
+  QUEUED
+  RUNNING
+  PAUSED
+  STOPPED
+  COMPLETE
+  FAILED
+}
+
+model StrategyTrainingJob {
+  id              String                 @id @default(uuid()) @db.Uuid
+  strategyId      String                 @map("strategy_id") @db.Uuid
+  strategy        Strategy               @relation(fields: [strategyId], references: [id], onDelete: Cascade)
+  status          StrategyTrainingStatus @default(QUEUED)
+  settings        Json
+  base            Json
+  seed            Int
+  rounds          Int
+  completedRounds Int                    @default(0) @map("completed_rounds")
+  completedTrials Int                    @default(0) @map("completed_trials")
+  history         Json                   @default("[]")
+  roundBest       Json?                  @map("round_best")
+  best            Json?
+  error           String?
+  lease           String?
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([strategyId, createdAt])
+  @@index([status, updatedAt])
+  @@map("strategy_training_jobs")
 }

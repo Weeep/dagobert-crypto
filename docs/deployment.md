@@ -22,3 +22,11 @@ stores missing runtime minutes once per pair and removes minute rows older than
 the rolling window. It polls once a minute and reads bid/ask only while
 pre-upgrade positions remain open, preserving their exit price rules. Restart a
 separately managed Paper Test worker when deploying this change.
+
+The production deploy also starts a `dagobert-strategy-training` worker. It
+runs one training job at a time and checkpoints each candidate in PostgreSQL.
+For development, run `npm run strategy-training:worker` against the same
+database as the app. A run uses the saved strategy version and fixed backtest
+settings selected at launch. Round winners are ranked by net profit, with
+closed trade count breaking ties. The best candidate seen so far is the parent
+for the next round.

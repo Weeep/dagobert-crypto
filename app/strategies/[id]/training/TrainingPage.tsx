@@ -1,0 +1,174 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
+import type { PairDto } from "@/src/modules/pair/dto/PairDto";
+import { MARKET_INTERVALS } from "@/src/shared/domain/MarketInterval";
+import { CANDIDATES_PER_ROUND, DEFAULT_TRAINING_ROUNDS, MAX_TRAINING_ROUNDS,
+  trainingParameters } from "@/src/modules/strategy/training/mutations";
+import type { TrainingJobView, TrainingScore } from "@/src/modules/strategy/training/types";
+
+const control = "w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2";
+const panel = "min-w-0 space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-4 sm:p-5";
+const button = "rounded-lg border border-slate-600 px-4 py-2 text-sm font-semibold hover:bg-slate-800 disabled:opacity-50";
+const money = (profit: number) => `${profit < 0 ? "-" : ""}$${Math.abs(profit).toFixed(2)}`;
+
+function ProfitChart({ history }: { history: TrainingScore[] }) {
+  if (!history.length) return <p className="text-sm text-slate-400">The chart updates after each completed round.</p>;
+  const points = history.map(({ profit }) => Number(profit));
+  const min = Math.min(0, ...points);
+  const max = Math.max(0, ...points);
+  const pad = Math.max((max - min) * 0.1, 0.01);
+  const y = (value: number) => 15 + (max + pad - value) * 150 / (max - min + 2 * pad);
+  const x = (index: number) => 68 + index * 480 / Math.max(1, points.length - 1);
+  return <svg viewBox="0 0 570 200" role="img" aria-label="Best net profit per training round" className="w-full">
+    {[max + pad, 0, min - pad].map(value => <g key={value}>
+      <line x1="65" x2="553" y1={y(value)} y2={y(value)} stroke="#475569" strokeDasharray={value === 0 ? "4 3" : undefined} />
+      <text x="59" y={y(value) + 4} textAnchor="end" fill="#cbd5e1" fontSize="11">{money(value)}</text>
+    </g>)}
+    <polyline fill="none" stroke="#34d399" strokeWidth="2" points={points.map((value, i) => `${x(i)},${y(value)}`).join(" ")} />
+    {points.map((value, i) => <circle key={i} cx={x(i)} cy={y(value)} r={points.length > 100 ? 1.6 : 3.2} fill="#6ee7b7">
+      <title>{`Round ${i + 1} · ${money(value)} · ${history[i].trades} closed trades`}</title>
+    </circle>)}
+    <text x="68" y="185" fill="#cbd5e1" fontSize="11">Round 1</text>
+    {points.length > 1 && <text x="548" y="185" textAnchor="end" fill="#cbd5e1" fontSize="11">Round {points.length}</text>}
+  </svg>;
+}
+
+async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(url, { cache: "no-store",
+    ...options, headers: options?.body ? { "Content-Type": "application/json" } : undefined });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error?.message ?? "Request failed.");
+  return result;
+}
+
+export default function TrainingPage({ id }: { id: string }) {
+  const endpoint = `/api/strategies/${encodeURIComponent(id)}/training`;
+  const [strategy, setStrategy] = useState<StrategyDto>();
+  const [pairs, setPairs] = useState<PairDto[]>([]);
+  const [symbol, setSymbol] = useState("");
+  const [timeframe, setTimeframe] = useState("15m");
+  const [steps, setSteps] = useState<Record<string, string>>({});
+  const [job, setJob] = useState<TrainingJobView | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const latest = strategy?.versions.at(-1);
+  const parameters = useMemo(() => latest ? trainingParameters(latest.definition) : [], [latest]);
+  const active = job?.status === "QUEUED" || job?.status === "RUNNING" || job?.status === "PAUSED";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    Promise.all([request<{ strategies: StrategyDto[] }>("/api/strategies", options),
+      request<{ data: PairDto[] }>("/api/pairs", options)])
+      .then(([{ strategies }, { data }]) => {
+        if (controller.signal.aborted) return;
+        const selected = strategies.find(item => item.id === id);
+        if (!selected) throw new Error("Strategy not found.");
+        const marked = data.filter(pair => pair.markedForBacktest);
+        setStrategy(selected);
+        setPairs(marked);
+        setSymbol(marked.find(pair => pair.pair === "SOLUSDC")?.pair ?? marked[0]?.pair ?? "");
+      })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
+    return () => controller.abort();
+  }, [id]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timeout: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const { job } = await request<{ job: TrainingJobView | null }>(endpoint, { signal: controller.signal });
+        if (!controller.signal.aborted) setJob(job);
+      } catch (reason) { if (!controller.signal.aborted) setError((reason as Error).message); }
+      if (!controller.signal.aborted) timeout = setTimeout(refresh, 1500);
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timeout); };
+  }, [endpoint]);
+
+  async function submit(method: "POST" | "PATCH", body: object) {
+    setPending(true);
+    setError("");
+    try {
+      const result = await request<{ job: TrainingJobView }>(endpoint, { method, body: JSON.stringify(body) });
+      setJob(result.job);
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setPending(false); }
+  }
+
+  function start(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void submit("POST", { symbol, timeframe, from: data.get("from"), to: data.get("to"),
+      balance: data.get("balance"), perTrade: data.get("perTrade"), maxOpenPositions: Number(data.get("maxOpenPositions")),
+      rounds: Number(data.get("rounds")),
+      steps: Object.fromEntries(parameters.map(field => [field.key, Number(steps[field.key] ?? field.step)])) });
+  }
+
+  const done = job ? job.completedRounds * CANDIDATES_PER_ROUND + job.completedTrials : 0;
+  const total = job ? job.rounds * CANDIDATES_PER_ROUND : 0;
+  return <main className="mx-auto max-w-5xl space-y-5 p-4 text-slate-100 sm:p-6">
+    <Link href={`/strategies/${id}`} className="text-sm text-cyan-300 hover:underline">← Strategy</Link>
+    <header>
+      <h1 className="text-2xl font-bold">Mutation training</h1>
+      {strategy && <p className="text-slate-400">{strategy.name} · v{latest?.version}</p>}
+    </header>
+    {error && <p role="alert" className="text-sm text-rose-300">{error} <Link href="/?view=config#backtest-pairs" className="text-cyan-300 underline">Backtest pairs</Link></p>}
+    {job && <section className={panel}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">Training progress</h2>
+        <div className="flex gap-2">
+          {job.status === "QUEUED" || job.status === "RUNNING" ? <button className={button} disabled={pending}
+            onClick={() => void submit("PATCH", { jobId: job.id, action: "pause" })}>Pause</button> : null}
+          {job.status === "PAUSED" && <button className={button} disabled={pending}
+            onClick={() => void submit("PATCH", { jobId: job.id, action: "resume" })}>Resume</button>}
+          {active && <button className={button} disabled={pending}
+            onClick={() => void submit("PATCH", { jobId: job.id, action: "stop" })}>Stop</button>}
+        </div>
+      </div>
+      <p className="text-sm text-slate-400">{job.settings.symbol} · {job.settings.timeframe} ·
+        {" "}{job.settings.from.slice(0, 10)} – {job.settings.to.slice(0, 10)} · v{job.settings.strategyVersion}</p>
+      <progress aria-label="Training progress" value={done} max={total} className="w-full accent-emerald-500" />
+      <p role="status" className="text-sm text-slate-300">{job.status} · {job.completedRounds}/{job.rounds} rounds · {done}/{total} backtests</p>
+      {job.error && <p role="alert" className="text-sm text-rose-300">{job.error}</p>}
+      <ProfitChart history={job.history} />
+      {job.best && <details>
+        <summary className="cursor-pointer">Best overall · {money(Number(job.best.profit))} · {job.best.trades} closed trades</summary>
+        <pre className="mt-2 overflow-auto text-xs">{JSON.stringify(job.best.definition, null, 2)}</pre>
+      </details>}
+    </section>}
+    <form className={`${panel}${active ? " hidden" : ""}`} onSubmit={start}>
+      <fieldset disabled={pending || active || !latest || Boolean(strategy?.archivedAt)} className="space-y-4">
+        <h2 className="text-lg font-semibold">Backtest settings</h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label>Pair<select required className={control} value={symbol} onChange={event => setSymbol(event.target.value)}>
+            <option value="">Select a pair</option>{pairs.map(pair => <option key={pair.pair}>{pair.pair}</option>)}
+          </select></label>
+          <label>Timeframe<select className={control} value={timeframe} onChange={event => setTimeframe(event.target.value)}>
+            {MARKET_INTERVALS.map(interval => <option key={interval}>{interval}</option>)}
+          </select></label>
+          <label>From<input required className={control} name="from" type="date" defaultValue="2026-10-01" /></label>
+          <label>To<input required className={control} name="to" type="date" defaultValue="2026-12-20" /></label>
+          <label>Balance (USDC)<input required className={control} name="balance" type="number" step="any" min="0.00000001" defaultValue="60" /></label>
+          <label>Per trade (USDC)<input required className={control} name="perTrade" type="number" step="any" min="0.00000001" defaultValue="8" /></label>
+          <label>Max open positions<input required className={control} name="maxOpenPositions" type="number" min="1" defaultValue="5" /></label>
+          <label>Rounds<input required className={control} name="rounds" type="number" min="1" max={MAX_TRAINING_ROUNDS} defaultValue={DEFAULT_TRAINING_ROUNDS} /></label>
+        </div>
+        <h2 className="text-lg font-semibold">Mutation steps</h2>
+        <p className="text-sm text-slate-400">20 candidates per round. Set a step to 0 to keep that parameter fixed.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {parameters.map(field => <label key={field.key} className="min-w-0 break-words text-sm">
+            {field.key} <span className="text-slate-400">· current {field.value}</span>
+            <input required className={control} type="number" step={field.integer ? "1" : "any"} min="0"
+              value={steps[field.key] ?? field.step} onChange={event => setSteps(state => ({ ...state, [field.key]: event.target.value }))} />
+          </label>)}
+        </div>
+        <button type="submit" className={`${button} bg-emerald-700`} disabled={!parameters.length || !symbol}>Start training</button>
+      </fieldset>
+    </form>
+  </main>;
+}

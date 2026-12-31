@@ -146,6 +146,7 @@ export default function StrategyDetails({ id }: { id: string }) {
                 void loadBacktests().then(({ strategies }) => setHistory(strategies.find((item) => item.id === id)))
                   .catch(() => setSaveError("The run was saved. Reload the page to refresh Backtest History."));
               }} />
+              <Link href={`/strategies/${id}/training`} className={button}>Train</Link>
               <a href="#backtests" className={button}>Backtest History</a>
             </div>
           </header>

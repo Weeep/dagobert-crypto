@@ -95,7 +95,7 @@ function deploy(args) {
       pm2 = JSON.parse(command("pm2", ["jlist"], { env, quiet: true }));
       if (!Array.isArray(pm2)) throw new Error();
     } catch { throw new Error("PM2 is required for production; could not list its processes."); }
-    for (const name of ["app", "dagobert-paper", "dagobert-backtest-candles"]) {
+    for (const name of ["app", "dagobert-paper", "dagobert-backtest-candles", "dagobert-strategy-training"]) {
       const entries = pm2.filter(entry => entry.name === name);
       let fromThisRepo = false;
       try { fromThisRepo = entries.length === 1 && realpathSync(entries[0].pm2_env.pm_cwd) === root; }
@@ -130,6 +130,12 @@ function deploy(args) {
     command("pm2", ["restart", "dagobert-backtest-candles", "--update-env"], { env });
   } else {
     command("pm2", ["start", "npm", "--name", "dagobert-backtest-candles", "--", "run", "backtest-candles:worker"], { env });
+  }
+
+  if (pm2.some(entry => entry.name === "dagobert-strategy-training")) {
+    command("pm2", ["restart", "dagobert-strategy-training", "--update-env"], { env });
+  } else {
+    command("pm2", ["start", "npm", "--name", "dagobert-strategy-training", "--", "run", "strategy-training:worker"], { env });
   }
 
 }

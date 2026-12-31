@@ -1,0 +1,125 @@
+import Big from "big.js";
+import { randomUUID } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
+import { Prisma, type StrategyTrainingJob } from "@prisma/client";
+import { backtestMinuteData, postgresRepositories } from "@/src/shared/composition/serverUseCases";
+import { prisma } from "@/src/shared/infrastructure/prisma/prisma";
+import { MARKET_INTERVAL_MILLISECONDS } from "@/src/shared/domain/MarketInterval";
+import { MINUTE_MS } from "@/src/modules/market/backtest/retention";
+import type { MinutePrice } from "@/src/modules/market/backtest/MinutePrices";
+import { runMinuteBacktest } from "@/src/modules/bot/domain/MinuteBacktestRunner";
+import type { StrategyDefinitionV1 } from "../domain/StrategyDefinition";
+import { CANDIDATES_PER_ROUND, roundCandidates } from "./mutations";
+import type { TrainingScore, TrainingSettings, TrainingWinner } from "./types";
+
+const available = () => ({ OR: [{ status: "QUEUED" as const },
+  { status: "RUNNING" as const, updatedAt: { lt: new Date(Date.now() - 300_000) } }] });
+const asJson = (value: object) => value as Prisma.InputJsonValue;
+
+const stronger = (a: TrainingScore, b: TrainingScore | null) => !b ||
+  new Big(a.profit).gt(b.profit) || (new Big(a.profit).eq(b.profit) && a.trades > b.trades);
+
+export async function processTrainingJob(signal: AbortSignal) {
+  const job = await prisma.strategyTrainingJob.findFirst({ where: available(), orderBy: { updatedAt: "asc" } });
+  if (!job) return false;
+  const lease = randomUUID();
+  const claimed = await prisma.strategyTrainingJob.updateMany({
+    where: { id: job.id, ...available() }, data: { status: "RUNNING", lease },
+  });
+  if (!claimed.count) return false;
+  const owner = { id: job.id, lease, status: "RUNNING" as const };
+  try {
+    await train(job, owner, signal);
+  } catch (error) {
+    if (!signal.aborted) {
+      const message = error instanceof Error ? error.message : "";
+      console.error("Strategy training interrupted:", message || "unknown error");
+      const known = message.startsWith("Could not generate 20 valid variants.") ||
+        message.startsWith("Missing strategy candles") || message.includes("missing 1-minute candles.");
+      await prisma.strategyTrainingJob.updateMany({ where: owner,
+        data: { status: "FAILED", lease: null, error: known ? message : "Training could not finish. Check candle coverage and mutation settings." } });
+    }
+  } finally {
+    if (signal.aborted) await prisma.strategyTrainingJob.updateMany({ where: owner, data: { status: "QUEUED", lease: null } });
+  }
+  return true;
+}
+
+async function train(job: StrategyTrainingJob, owner: { id: string; lease: string; status: "RUNNING" },
+  signal: AbortSignal) {
+  const settings = job.settings as unknown as TrainingSettings;
+  const from = new Date(settings.from);
+  const to = new Date(settings.to);
+  const interval = MARKET_INTERVAL_MILLISECONDS[settings.timeframe];
+  const first = new Date(Math.ceil(+from / interval) * interval);
+  const last = new Date(Math.floor((+to + 1 - interval) / interval) * interval);
+  const warmup = new Date(+first - 1000 * interval);
+  await backtestMinuteData.prepare(settings.symbol, settings.timeframe, warmup, last);
+  const candles = await postgresRepositories.candleRepository.findRange(settings.symbol, settings.timeframe, warmup, last);
+  const range = candles.filter(candle => candle.openTime >= first);
+  if (!range.length || range.length !== (+last - +first) / interval + 1 ||
+      range.some((candle, index) => +candle.openTime !== +first + index * interval))
+    throw new Error("Missing strategy candles in the training range.");
+  const source = () => backtestMinuteData.read(settings.symbol, from, to);
+  const cache: MinutePrice[] | null = (+to - +from) / MINUTE_MS <= 200_000 ? [] : null;
+  const heartbeat = async () => {
+    signal.throwIfAborted();
+    return Boolean((await prisma.strategyTrainingJob.updateMany({
+      where: owner, data: { updatedAt: new Date() },
+    })).count);
+  };
+  if (cache) {
+    for await (const price of source()) {
+      cache.push(price);
+      if (cache.length % 2000 === 0 && !await heartbeat()) return;
+    }
+  }
+
+  let best = job.best as TrainingWinner | null;
+  let roundBest = job.roundBest as TrainingWinner | null;
+  const history = job.history as TrainingScore[];
+  for (let round = job.completedRounds; round < job.rounds; round++) {
+    // All candidates in a round share the previous round's parent. That
+    // remains in best until this round commits, so a resumed round is identical.
+    const parent = best?.definition ?? job.base as unknown as StrategyDefinitionV1;
+    const variants = roundCandidates(parent, settings.steps, job.seed, round);
+    const start = round === job.completedRounds ? job.completedTrials : 0;
+    for (let trial = start; trial < variants.length; trial++) {
+      if (!await heartbeat()) return;
+      let controlChanged = false;
+      const prices = async function* () {
+        let processed = 0;
+        for await (const minute of cache ?? source()) {
+          if (++processed % 1000 === 0) {
+            await setImmediate();
+            if (!await heartbeat()) { controlChanged = true; return; }
+          }
+          yield minute;
+        }
+      };
+      const definition = variants[trial];
+      const result = await runMinuteBacktest({
+        definition, candles, backtestFrom: from, backtestTo: to, execution: settings.execution,
+        includeFullTimeline: false, maxOpenPositions: settings.maxOpenPositions,
+      }, prices());
+      if (controlChanged) return;
+      const score: TrainingWinner = { definition, trades: result.portfolio.closedPositions.length,
+        profit: new Big(result.snapshots.at(-1)!.portfolio.totalEquity).minus(settings.execution.assignedBudget).toFixed() };
+      if (stronger(score, roundBest)) roundBest = score;
+      const roundDone = trial + 1 === CANDIDATES_PER_ROUND;
+      if (roundDone) {
+        const { profit, trades } = roundBest!;
+        history.push({ profit, trades });
+        if (stronger(roundBest!, best)) best = roundBest;
+      }
+      const complete = roundDone && round + 1 === job.rounds;
+      if (!(await prisma.strategyTrainingJob.updateMany({ where: owner, data: {
+        completedTrials: roundDone ? 0 : trial + 1,
+        ...(roundDone ? { completedRounds: round + 1, history: asJson(history), best: asJson(best!),
+          roundBest: Prisma.DbNull } : { roundBest: asJson(roundBest!) }),
+        ...(complete ? { status: "COMPLETE", lease: null } : {}),
+      } })).count) return;
+      if (roundDone) roundBest = null;
+    }
+  }
+}

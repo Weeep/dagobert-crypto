@@ -16,6 +16,7 @@
     "audit-kv-db": "ts-node --project tsconfig.scripts.json --require tsconfig-paths/register scripts/auditKvExport.ts",
     "market-data:backfill": "ts-node --project tsconfig.scripts.json --require tsconfig-paths/register scripts/backfillCandles.ts",
     "backtest-candles:worker": "ts-node --project tsconfig.scripts.json --require tsconfig-paths/register scripts/backtestCandleWorker.ts",
+    "strategy-training:worker": "ts-node --project tsconfig.scripts.json --require tsconfig-paths/register scripts/strategyTrainingWorker.ts",
     "paper:worker": "ts-node --project tsconfig.scripts.json --require tsconfig-paths/register scripts/paperWorker.ts",
     "market-data:poll": "ts-node --project tsconfig.scripts.json --require tsconfig-paths/register scripts/pollMarketData.ts",
     "prisma:generate": "prisma generate",
