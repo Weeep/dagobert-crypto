@@ -24,7 +24,7 @@ export async function processTrainingJob(signal: AbortSignal) {
   if (!job) return false;
   const lease = randomUUID();
   const claimed = await prisma.strategyTrainingJob.updateMany({
-    where: { id: job.id, updatedAt: job.updatedAt, ...available() }, data: { status: "RUNNING", lease },
+    where: { id: job.id, updatedAt: job.updatedAt, ...available() }, data: { status: "RUNNING", lease, trialProgress: null },
   });
   if (!claimed.count) return false;
   const owner = { id: job.id, lease, status: "RUNNING" as const };
@@ -62,12 +62,13 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
     throw new Error("Missing strategy candles in the training range.");
   const source = () => backtestMinuteData.read(settings.symbol, from, to);
   const cache: MinutePrice[] | null = (+to - +from) / MINUTE_MS <= 200_000 ? [] : null;
-  const heartbeat = async () => {
+  const heartbeat = async (trialProgress?: number) => {
     signal.throwIfAborted();
     return Boolean((await prisma.strategyTrainingJob.updateMany({
-      where: owner, data: { updatedAt: new Date() },
+      where: owner, data: { updatedAt: new Date(), trialProgress },
     })).count);
   };
+  const minuteCount = Math.floor((+to - +from) / MINUTE_MS) + 1;
   if (cache) {
     for await (const price of source()) {
       cache.push(price);
@@ -98,14 +99,14 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
       data: { candidates: asJson({ tested: Array.from(tested), current: variants } satisfies TrainingCandidates) },
     })).count) return;
     for (let trial = start; trial < variants.length; trial++) {
-      if (!await heartbeat()) return;
+      if (!await heartbeat(0)) return;
       let controlChanged = false;
       const prices = async function* () {
         let processed = 0;
         for await (const minute of cache ?? source()) {
           if (++processed % 1000 === 0) {
             await setImmediate();
-            if (!await heartbeat()) { controlChanged = true; return; }
+            if (!await heartbeat(Math.min(99, Math.floor(100 * processed / minuteCount)))) { controlChanged = true; return; }
           }
           yield minute;
         }
@@ -128,6 +129,7 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
       }
       const complete = roundDone && round + 1 === job.rounds;
       if (!(await prisma.strategyTrainingJob.updateMany({ where: owner, data: {
+        trialProgress: null,
         completedTrials: roundDone ? 0 : trial + 1,
         ...(roundDone ? { completedRounds: round + 1, history: asJson(history), best: asJson(best!),
           roundBest: Prisma.DbNull, candidates: asJson({ tested: Array.from(tested) } satisfies TrainingCandidates) } : { roundBest: asJson(roundBest!) }),

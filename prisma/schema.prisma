@@ -634,6 +634,7 @@ model StrategyTrainingJob {
   rounds          Int
   completedRounds Int                    @default(0) @map("completed_rounds")
   completedTrials Int                    @default(0) @map("completed_trials")
+  trialProgress   Int?                   @map("trial_progress")
   history         Json                   @default("[]")
   candidates      Json?
   roundBest       Json?                  @map("round_best")

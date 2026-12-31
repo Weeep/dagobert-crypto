@@ -2,6 +2,7 @@ import Big from "big.js";
 import { advancePaperTest, type PaperWorkerState } from "@/src/modules/paper/domain/AdvancePaperTest";
 import { dynamicWarmup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import { requiredCandles } from "@/src/modules/strategy/application/EvaluateStrategyForClosedCandleUseCase";
+import type { ConditionEvaluationContext } from "@/src/modules/strategy/domain/ConditionEvaluator";
 import type { StrategyPositionContext } from "@/src/modules/strategy/domain/StrategyEngine";
 import { MINUTE_MS } from "@/src/modules/market/backtest/retention";
 import type { MinutePrice } from "@/src/modules/market/backtest/MinutePrices";
@@ -35,16 +36,18 @@ export async function runMinuteBacktest(input: HistoricalBacktestInput & { maxOp
   const actionCounts = { BUY: 0, SELL: 0, HOLD: 0 };
   const total = Math.floor(+input.backtestTo / MINUTE_MS) - Math.ceil(+input.backtestFrom / MINUTE_MS) + 1;
   let processed = 0;
+  const candleEvaluations: NonNullable<ConditionEvaluationContext["candleEvaluations"]> = new Map();
   for await (const minute of prices) {
     const observedAt = new Date(+minute.openTime + MINUTE_MS);
     const previousIndex = index;
     while (index + 1 < candles.length && candles[index + 1].closeTime < observedAt) index++;
     const candle = candles[index];
     const newSignal = previousIndex !== index;
+    if (newSignal) candleEvaluations.clear();
     const next = advancePaperTest({
       definition, settings: execution, status: "ACTIVE", timeframe: candles[0].interval,
       activatedAt: input.backtestFrom, lastCandleOpenTime, maxOpenPositions: input.maxOpenPositions ?? DEFAULT_BACKTEST_MAX_OPEN_POSITIONS,
-      candles: candles.slice(Math.max(0, index - historySize + 1), index + 1),
+      candleEvaluations, candles: candles.slice(Math.max(0, index - historySize + 1), index + 1),
       quote: { bid: minute.close, ask: minute.close, observedAt },
       minuteExecution: { openTime: minute.openTime }, portfolio, state, positionId: () => `position:${++ordinal}`,
     });

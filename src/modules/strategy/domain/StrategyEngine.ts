@@ -1,7 +1,7 @@
 import type { DynamicSetup } from "./DynamicBreakoutRetest";
 import type { Candle } from "@/src/modules/market";
 import Big from "big.js";
-import { evaluateCondition, evaluateValidatedCondition, type ConditionEvaluation } from "./ConditionEvaluator";
+import { evaluateCondition, evaluateValidatedCondition, type ConditionEvaluation, type ConditionEvaluationContext } from "./ConditionEvaluator";
 import type { HistoricalIndicatorCache } from "./TechnicalIndicators";
 import { validateStrategyDefinition, type StrategyDefinitionV1 } from "./StrategyDefinition";
 
@@ -24,6 +24,7 @@ export type StrategyPositionContext = {
 };
 export type StrategyEngineInput = {
   definition: StrategyDefinitionV1;
+  candleEvaluations?: ConditionEvaluationContext["candleEvaluations"];
   atrRetestReady?: boolean;
   executionPrice?: string;
   candles: readonly Candle[];
@@ -110,12 +111,12 @@ function validateInput(input: StrategyEngineInput): void {
 /** Produces a deterministic intent only; risk validation and execution remain downstream. */
 export function evaluateStrategy(input: StrategyEngineInput): StrategyEvaluation {
   validateInput(input);
-  return evaluateStrategyCore(input, { candles: input.candles }, evaluateCondition);
+  return evaluateStrategyCore(input, { candles: input.candles, candleEvaluations: input.candleEvaluations }, evaluateCondition);
 }
 
 function evaluateStrategyCore(
   input: StrategyEngineInput,
-  context: { candles: readonly Candle[]; endIndex?: number; indicatorCache?: HistoricalIndicatorCache },
+  context: ConditionEvaluationContext,
   evaluator: typeof evaluateCondition,
 ): StrategyEvaluation {
   if (input.definition.breakoutRetest || input.definition.dynamicBreakout)

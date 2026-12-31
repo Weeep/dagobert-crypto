@@ -209,6 +209,11 @@ export default function TrainingPage({ id }: { id: string }) {
       </>}
       <progress aria-label="Training progress" value={done} max={total} className="w-full accent-emerald-500" />
       <p role="status" className="text-sm text-slate-300">{job.status} · {job.completedRounds}/{job.rounds} rounds · {done}/{total} backtests</p>
+      {job.status === "RUNNING" && (
+        <p className="text-sm text-slate-400">{job.trialProgress === null
+          ? "Preparing the next backtest…"
+          : `Backtest ${done + 1} of ${total} · ${job.trialProgress}%`}</p>
+      )}
       {job.error && <p role="alert" className="text-sm text-rose-300">{job.error}</p>}
       <ProfitChart history={job.history} />
       {job.best && <details>

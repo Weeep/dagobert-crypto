@@ -378,3 +378,20 @@ describe("strategy engine", () => {
       position: { hasOpenPositions: true, openPositionCount: 0, exitFeeRate: "0.001", positions: [] } }), /inconsistent/);
   });
 });
+
+test("reuses candle-only signals but recalculates exit comparisons for each minute price", () => {
+  const history = candles(Array.from({ length: 112 }, (_, index) => 100 + index / 20));
+  const indicator = { indicator: "MARKET_REGIME", value: "BULLISH" } as const;
+  const priceExit = { indicator: "POSITION_RETURN_PCT", value: 4, operator: "GTE" } as const;
+  const definition: StrategyDefinitionV1 = { schemaVersion: 1, name: "Minute exit with candle cache",
+    entry: indicator, exit: priceExit };
+  const input = { definition, candles: history, evaluatedCandle: history.at(-1)!, position: position(1) };
+  const candleEvaluations = new Map();
+  const first = evaluateStrategy({ ...input, executionPrice: "102", candleEvaluations });
+  const second = evaluateStrategy({ ...input, executionPrice: "106", candleEvaluations });
+  assert.equal(first.positionExits[0].evaluation.matched, false);
+  assert.equal(second.positionExits[0].evaluation.matched, true);
+  assert.equal(first.entry, second.entry);
+  assert.equal(candleEvaluations.has(priceExit), false);
+  assert.deepEqual(second, evaluateStrategy({ ...input, executionPrice: "106" }));
+});

@@ -20,7 +20,7 @@ function mutationSettings(base: StrategyDefinitionV1, steps: unknown, mutationPa
 }
 
 const select = { id: true, status: true, settings: true, base: true, rounds: true, completedRounds: true,
-  completedTrials: true, history: true, best: true, error: true } as const;
+  completedTrials: true, trialProgress: true, history: true, best: true, error: true } as const;
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   res.setHeader("Cache-Control", "no-store");

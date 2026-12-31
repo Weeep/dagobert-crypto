@@ -24,6 +24,8 @@ export type ConditionEvaluationContext = {
   /** Inclusive candle index used by validated historical evaluation. */
   endIndex?: number;
   indicatorCache?: HistoricalIndicatorCache;
+  /** Shared only while the evaluation candle and its history window are identical. */
+  candleEvaluations?: Map<StrategyCondition, ConditionEvaluation>;
   position?: StrategyPositionLotContext;
   exitFeeRate?: string;
   atrRetestReady?: boolean;
@@ -71,7 +73,23 @@ const insufficient = (type: ConditionEvaluation["type"], required: number, avail
   children: [],
 });
 
-function evaluateNode(
+const candleOnlyIndicators = new Set([
+  "RSI", "EMA_DISTANCE", "EMA_DEVIATION_PCT", "EMA_CROSS_CONFIRMATION", "MARKET_REGIME", "EMA_SLOPE",
+]);
+
+function evaluateNode(condition: StrategyCondition, context: ConditionEvaluationContext): ConditionEvaluation {
+  const cache = context.candleEvaluations;
+  if (!cache || !("candleSequence" in condition ||
+      ("indicator" in condition && candleOnlyIndicators.has(condition.indicator))))
+    return evaluateNodeUncached(condition, context);
+  const cached = cache.get(condition);
+  if (cached) return cached;
+  const evaluation = evaluateNodeUncached(condition, context);
+  cache.set(condition, evaluation);
+  return evaluation;
+}
+
+function evaluateNodeUncached(
   condition: StrategyCondition,
   context: ConditionEvaluationContext,
 ): ConditionEvaluation {

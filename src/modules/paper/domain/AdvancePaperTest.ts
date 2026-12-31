@@ -9,7 +9,7 @@ import type { Candle } from "@/src/modules/market/domain/Candle";
 import { requiredCandles } from "@/src/modules/strategy/application/EvaluateStrategyForClosedCandleUseCase";
 import { breakoutRetestExit, evaluateBreakoutRetest } from "@/src/modules/strategy/domain/BreakoutRetest";
 import { advanceDynamicSetup, dynamicEntryReason, dynamicExit, type DynamicSetup } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
-import { evaluateStrategy, type StrategyEvaluation } from "@/src/modules/strategy/domain/StrategyEngine";
+import { evaluateStrategy, type StrategyEvaluation, type StrategyEngineInput } from "@/src/modules/strategy/domain/StrategyEngine";
 import type { StrategyDefinitionV1 } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { MARKET_INTERVAL_MILLISECONDS, type MarketInterval } from "@/src/shared/domain/MarketInterval";
 
@@ -36,6 +36,7 @@ export type PaperAdvanceInput = {
   candles: readonly Candle[];
   quote: PaperQuote;
   positionId: () => string;
+  candleEvaluations?: StrategyEngineInput["candleEvaluations"];
   minuteExecution?: { openTime: Date; legacyQuote?: PaperQuote };
 };
 
@@ -181,7 +182,7 @@ export function advancePaperTest(input: PaperAdvanceInput) {
     const need = Math.max(lookback, lotLookback);
     if (candles.length >= need) {
       const evaluate = (positions: BacktestOpenPosition[], executionPrice?: string) => evaluateStrategy({
-        definition, candles: candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady, executionPrice,
+        definition, candleEvaluations: input.candleEvaluations, candles: candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady, executionPrice,
         position: {
           hasOpenPositions: positions.length > 0,
           openPositionCount: positions.length, exitFeeRate: settings.feeRate,
