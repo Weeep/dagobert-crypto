@@ -8,6 +8,7 @@ import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
 import type { StrategyCondition } from "@/src/modules/strategy/domain/StrategyDefinition";
 import type { StrategyPerformanceDto } from "@/pages/api/strategies/performance";
 import { StrategyApiClient } from "./StrategyApiClient";
+import { RunningTrainingBadge, useRunningTraining } from "./RunningTraining";
 import { conditionKind } from "./strategyRuleTree";
 
 function indicators(condition: StrategyCondition): string[] {
@@ -31,7 +32,9 @@ function IndicatorLabels({ title, names }: { title: string; names: string[] }) {
   );
 }
 
-function StrategyCard({ strategy, stats, paperCount }: { strategy: StrategyDto; stats?: StrategyPerformanceDto; paperCount: number }) {
+function StrategyCard({ strategy, stats, paperCount, trainingRunning }: {
+  strategy: StrategyDto; stats?: StrategyPerformanceDto; paperCount: number; trainingRunning: boolean;
+}) {
   const definition = strategy.versions.at(-1)?.definition;
   const template = definition?.dynamicBreakout ? "Dynamic breakout and retest (ATR)"
     : definition?.breakoutRetest ? "Fixed-price breakout and retest" : null;
@@ -59,6 +62,7 @@ function StrategyCard({ strategy, stats, paperCount }: { strategy: StrategyDto; 
         <div className="flex gap-2">
           <Link href={href} className={`${button} bg-slate-800`}>Details</Link>
           <BacktestButton strategy={strategy} />
+          {trainingRunning && <RunningTrainingBadge />}
         </div>
       </footer>
     </article>
@@ -66,6 +70,7 @@ function StrategyCard({ strategy, stats, paperCount }: { strategy: StrategyDto; 
 }
 
 export default function StrategyCards() {
+  const runningTraining = useRunningTraining();
   const [data, setData] = useState<{ strategies: StrategyDto[]; performance: StrategyPerformanceDto[]; paperTests: StrategyPaperTest[] }>();
   const [sort, setSort] = useState<"created" | "profitability">("created");
   const [error, setError] = useState("");
@@ -113,7 +118,7 @@ export default function StrategyCards() {
         : (
           <div className="flex snap-x snap-proximity gap-3 overflow-x-auto pb-3 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3 2xl:grid-cols-4">
             {strategies.map((strategy) => (
-              <StrategyCard key={strategy.id} strategy={strategy} stats={statsById.get(strategy.id)}
+              <StrategyCard key={strategy.id} strategy={strategy} stats={statsById.get(strategy.id)} trainingRunning={runningTraining.has(strategy.id)}
                 paperCount={strategy.versions.reduce((count, version) => count + (paperCountByVersion.get(version.id) ?? 0), 0)} />
             ))}
           </div>

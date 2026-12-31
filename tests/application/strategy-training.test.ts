@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { defaultDynamicBreakout } from "@/src/modules/strategy/domain/DynamicBreakoutRetest";
 import { validateStrategyDefinition, type StrategyDefinitionV1 } from "@/src/modules/strategy/domain/StrategyDefinition";
-import { candidateKey, roundCandidates, trainingParameters, validMutationSteps } from "@/src/modules/strategy/training/mutations";
+import { candidateKey, DEFAULT_MUTATION_PARAMETERS, roundCandidates, trainingParameters, validMutationSteps } from "@/src/modules/strategy/training/mutations";
 
 test("training generates reproducible distinct valid variants on the selected parameter grid", () => {
   const rule = { indicator: "RSI", period: 14, operator: "GT", value: 30 } as const;
@@ -97,5 +97,13 @@ test("EMA100 RSI pullback exposes the numeric fields of each entry and exit rule
   assert.equal(fields.find(field => field.key === "entry.all.3.value")?.operator, "LTE");
   assert.equal(fields.find(field => field.key === "entry.all.4.value")?.indicator, "RSI");
   const steps = Object.fromEntries(fields.map(field => [field.key, field.step]));
-  assert.equal(roundCandidates(definition, steps, 137, 0, { mutationParameters: 3 }).length, 20);
+  assert.deepEqual(steps, {
+    "entry.all.1.period": 0, "entry.all.1.value": 0.05, "entry.all.1.lookbackCandles": 1,
+    "entry.all.2.period": 0, "entry.all.2.value": 0.05,
+    "entry.all.3.period": 0, "entry.all.3.value": 0.05,
+    "entry.all.4.period": 0, "entry.all.4.value": 2,
+    "exit.any.0.value": 0.2, "exit.any.1.value": 0.2,
+  });
+  assert.equal(DEFAULT_MUTATION_PARAMETERS, 4);
+  assert.equal(roundCandidates(definition, steps, 137, 0, { mutationParameters: DEFAULT_MUTATION_PARAMETERS }).length, 20);
 });

@@ -9,10 +9,8 @@ import { MINUTE_MS } from "@/src/modules/market/backtest/retention";
 import type { MinutePrice } from "@/src/modules/market/backtest/MinutePrices";
 import { runMinuteBacktest } from "@/src/modules/bot/domain/MinuteBacktestRunner";
 import type { StrategyDefinitionV1 } from "../domain/StrategyDefinition";
-import { candidateKey, CANDIDATES_PER_ROUND, DEFAULT_MUTATION_PARAMETERS, roundCandidates } from "./mutations";
+import { candidateKey, CANDIDATES_PER_ROUND, LEGACY_MUTATION_PARAMETERS, roundCandidates } from "./mutations";
 import type { TrainingCandidates, TrainingScore, TrainingSettings, TrainingWinner } from "./types";
-
-const MAX_CONCURRENT_BACKTESTS = 3;
 
 const available = () => ({ OR: [{ status: "QUEUED" as const },
   { status: "RUNNING" as const, updatedAt: { lt: new Date(Date.now() - 300_000) } }] });
@@ -94,76 +92,48 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
     const variants = checkpoint ?? (start > 0
       ? roundCandidates(parent, saved?.legacySteps ?? settings.steps, job.seed, round)
       : roundCandidates(parent, settings.steps, job.seed, round, {
-        mutationParameters: settings.mutationParameters ?? DEFAULT_MUTATION_PARAMETERS, tested,
+        mutationParameters: settings.mutationParameters ?? LEGACY_MUTATION_PARAMETERS, tested,
       }));
     if (!checkpoint && !(await prisma.strategyTrainingJob.updateMany({ where: owner,
       data: { candidates: asJson({ tested: Array.from(tested), current: variants } satisfies TrainingCandidates) },
     })).count) return;
-    for (let offset = start; offset < variants.length; offset += MAX_CONCURRENT_BACKTESTS) {
+    for (let trial = start; trial < variants.length; trial++) {
       if (!await heartbeat()) return;
-
-      let cancelled = false;
-      let controlCheck: Promise<void> | undefined;
-      const checkBatchControl = () => controlCheck ??= heartbeat()
-        .then(active => { if (!active) cancelled = true; })
-        .finally(() => { controlCheck = undefined; });
-
-      const batch = variants.slice(offset, offset + MAX_CONCURRENT_BACKTESTS);
-      const pending = batch.map(definition => scoreCandidate(definition, checkBatchControl, () => cancelled)
-        .then(score => ({ ok: true as const, score }), error => ({ ok: false as const, error })));
-      try {
-        // Commit in generation order so the saved checkpoint stays contiguous
-        // and ties are resolved independently of completion order.
-        for (let index = 0; index < pending.length; index++) {
-          const outcome = await pending[index];
-          if (cancelled) return;
-          if (!outcome.ok) throw outcome.error;
-          if (!outcome.score) return;
-          const score = outcome.score;
-          const trial = offset + index;
-          if (stronger(score, roundBest)) roundBest = score;
-          const roundDone = trial + 1 === CANDIDATES_PER_ROUND;
-          if (roundDone) {
-            const { profit, trades } = roundBest!;
-            history.push({ profit, trades });
-            variants.forEach(variant => tested.add(candidateKey(variant)));
-            if (stronger(roundBest!, best)) best = roundBest;
+      let controlChanged = false;
+      const prices = async function* () {
+        let processed = 0;
+        for await (const minute of cache ?? source()) {
+          if (++processed % 1000 === 0) {
+            await setImmediate();
+            if (!await heartbeat()) { controlChanged = true; return; }
           }
-          const complete = roundDone && round + 1 === job.rounds;
-          if (!(await prisma.strategyTrainingJob.updateMany({ where: owner, data: {
-            completedTrials: roundDone ? 0 : trial + 1,
-            ...(roundDone ? { completedRounds: round + 1, history: asJson(history), best: asJson(best!),
-              roundBest: Prisma.DbNull, candidates: asJson({ tested: Array.from(tested) } satisfies TrainingCandidates) } : { roundBest: asJson(roundBest!) }),
-            ...(complete ? { status: "COMPLETE", lease: null } : {}),
-          } })).count) return;
-          if (roundDone) roundBest = null;
+          yield minute;
         }
-      } finally {
-        cancelled = true;
-        await Promise.all(pending);
+      };
+      const definition = variants[trial];
+      const result = await runMinuteBacktest({
+        definition, candles, backtestFrom: from, backtestTo: to, execution: settings.execution,
+        includeFullTimeline: false, maxOpenPositions: settings.maxOpenPositions,
+      }, prices());
+      if (controlChanged) return;
+      const score: TrainingWinner = { definition, trades: result.portfolio.closedPositions.length,
+        profit: new Big(result.snapshots.at(-1)!.portfolio.totalEquity).minus(settings.execution.assignedBudget).toFixed() };
+      if (stronger(score, roundBest)) roundBest = score;
+      const roundDone = trial + 1 === CANDIDATES_PER_ROUND;
+      if (roundDone) {
+        const { profit, trades } = roundBest!;
+        history.push({ profit, trades });
+        variants.forEach(variant => tested.add(candidateKey(variant)));
+        if (stronger(roundBest!, best)) best = roundBest;
       }
+      const complete = roundDone && round + 1 === job.rounds;
+      if (!(await prisma.strategyTrainingJob.updateMany({ where: owner, data: {
+        completedTrials: roundDone ? 0 : trial + 1,
+        ...(roundDone ? { completedRounds: round + 1, history: asJson(history), best: asJson(best!),
+          roundBest: Prisma.DbNull, candidates: asJson({ tested: Array.from(tested) } satisfies TrainingCandidates) } : { roundBest: asJson(roundBest!) }),
+        ...(complete ? { status: "COMPLETE", lease: null } : {}),
+      } })).count) return;
+      if (roundDone) roundBest = null;
     }
-  }
-
-  async function scoreCandidate(definition: StrategyDefinitionV1, checkControl: () => Promise<void>,
-    cancelled: () => boolean): Promise<TrainingWinner | null> {
-    const prices = async function* () {
-      let processed = 0;
-      for await (const minute of cache ?? source()) {
-        if (++processed % 1000 === 0) {
-          await setImmediate();
-          await checkControl();
-        }
-        if (cancelled()) return;
-        yield minute;
-      }
-    };
-    const result = await runMinuteBacktest({
-      definition, candles, backtestFrom: from, backtestTo: to, execution: settings.execution,
-      includeFullTimeline: false, maxOpenPositions: settings.maxOpenPositions,
-    }, prices());
-    if (cancelled()) return null;
-    return { definition, trades: result.portfolio.closedPositions.length,
-      profit: new Big(result.snapshots.at(-1)!.portfolio.totalEquity).minus(settings.execution.assignedBudget).toFixed() };
   }
 }

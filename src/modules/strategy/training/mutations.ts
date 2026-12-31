@@ -4,7 +4,8 @@ import { validateStrategyDefinition, type StrategyDefinitionV1 } from "../domain
 export const CANDIDATES_PER_ROUND = 20;
 export const DEFAULT_TRAINING_ROUNDS = 100;
 export const MAX_TRAINING_ROUNDS = 500;
-export const DEFAULT_MUTATION_PARAMETERS = 3;
+export const DEFAULT_MUTATION_PARAMETERS = 4;
+export const LEGACY_MUTATION_PARAMETERS = 3;
 export const FRESH_CANDIDATES = 3;
 
 export function validMutationParameters(value: unknown): value is number {
@@ -30,6 +31,13 @@ type Parameter = {
 const integerFields = new Set(["lookbackCandles", "breakoutLookbackCandles", "retestWindowCandles",
   "expiryCandles", "atrPeriod", "period", "cooldownCandles", "confirmationCandles", "count"]);
 
+const indicatorSteps: Readonly<Record<string, Readonly<Record<string, number>>>> = {
+  EMA_SLOPE: { value: 0.05, period: 0, lookbackCandles: 1 },
+  EMA_DEVIATION_PCT: { value: 0.05, period: 0 },
+  RSI: { value: 2, period: 0 },
+  POSITION_RETURN_PCT: { value: 0.2 },
+};
+
 export function trainingParameters(definition: StrategyDefinitionV1): Parameter[] {
   const fields: Parameter[] = [];
   function visit(value: unknown, path: Path, condition?: Record<string, unknown>) {
@@ -37,9 +45,10 @@ export function trainingParameters(definition: StrategyDefinitionV1): Parameter[
     const templateNumber = path[0] === "dynamicBreakout" && ["entryAtr", "stopAtr", "targetAtr"].includes(name);
     if (typeof value === "number" || (templateNumber && typeof value === "string")) {
       const integer = integerFields.has(name);
-      fields.push({ key: path.join("."), path, value: Number(value), step: integer ?
-        (name.toLowerCase().includes("lookback") ? 5 : 1) : 0.05, integer,
-        indicator: typeof condition?.indicator === "string" ? condition.indicator : undefined,
+      const indicator = typeof condition?.indicator === "string" ? condition.indicator : undefined;
+      const defaultStep = integer ? (name.toLowerCase().includes("lookback") ? 5 : 1) : 0.05;
+      const step = (indicator ? indicatorSteps[indicator]?.[name] : undefined) ?? defaultStep;
+      fields.push({ key: path.join("."), path, value: Number(value), step, integer, indicator,
         operator: typeof condition?.operator === "string" ? condition.operator : undefined,
       });
     } else if (value && typeof value === "object") {
@@ -126,7 +135,7 @@ export function roundCandidates(parent: StrategyDefinitionV1, steps: Record<stri
   for (let attempt = 0; variants.length + fresh.length < CANDIDATES_PER_ROUND && attempt < (options ? 6400 : 1600); attempt++) {
     const candidate = structuredClone(parent);
     const chosen = new Set<Parameter>();
-    const count = 1 + Math.floor(random() * Math.min(fields.length, options?.mutationParameters ?? DEFAULT_MUTATION_PARAMETERS));
+    const count = 1 + Math.floor(random() * Math.min(fields.length, options?.mutationParameters ?? LEGACY_MUTATION_PARAMETERS));
     while (chosen.size < count) chosen.add(fields[Math.floor(random() * fields.length)]);
     const radius = Math.min(256, 1 + Math.floor(attempt / 30));
     for (const field of Array.from(chosen)) {

@@ -7,6 +7,7 @@ import type { BacktestAnatomyStrategy } from "@/pages/api/backtests";
 import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
 import type { StrategyDefinitionV1, StrategyValidationIssue } from "@/src/modules/strategy/domain/StrategyDefinition";
 import { RunList, StrategyJsonDialog, type VisibleStrategy } from "../../backtests/BacktestRuns";
+import { RunningTrainingBadge, useRunningTraining } from "../../components/pageBot/RunningTraining";
 import { StrategyApiClient } from "../../components/pageBot/StrategyApiClient";
 import { StrategyRuleBuilder, parseStrategyJson } from "../../components/pageBot/StrategyRuleBuilder";
 import { listStrategyPaperTests, strategyDisplayName, type StrategyPaperTest } from "../../components/pageBot/StrategyPaperTests";
@@ -20,6 +21,7 @@ async function loadBacktests() {
 }
 
 export default function StrategyDetails({ id }: { id: string }) {
+  const runningTraining = useRunningTraining();
   const [strategy, setStrategy] = useState<StrategyDto>();
   const [history, setHistory] = useState<BacktestAnatomyStrategy>();
   const [paperTests, setPaperTests] = useState<StrategyPaperTest[]>([]);
@@ -147,6 +149,7 @@ export default function StrategyDetails({ id }: { id: string }) {
                   .catch(() => setSaveError("The run was saved. Reload the page to refresh Backtest History."));
               }} />
               <Link href={`/strategies/${id}/training`} className={button}>Train</Link>
+              {runningTraining.has(id) && <RunningTrainingBadge />}
               <a href="#backtests" className={button}>Backtest History</a>
             </div>
           </header>
