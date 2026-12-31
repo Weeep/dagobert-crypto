@@ -4,6 +4,18 @@ import { validateStrategyDefinition, type StrategyDefinitionV1 } from "../domain
 export const CANDIDATES_PER_ROUND = 20;
 export const DEFAULT_TRAINING_ROUNDS = 100;
 export const MAX_TRAINING_ROUNDS = 500;
+export const DEFAULT_MUTATION_PARAMETERS = 3;
+export const FRESH_CANDIDATES = 3;
+
+export function validMutationParameters(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+// Every candidate in a job has the same rule structure. Normalize numeric
+// values so equivalent decimal strings share an identity.
+export function candidateKey(definition: StrategyDefinitionV1) {
+  return JSON.stringify(trainingParameters(definition).map(field => field.value));
+}
 
 type Path = string[];
 type Parameter = { key: string; path: Path; value: number; step: number; integer: boolean };
@@ -52,31 +64,66 @@ function seededRandom(seed: number) {
   };
 }
 
-export function roundCandidates(parent: StrategyDefinitionV1, steps: Record<string, number>, seed: number, round: number) {
+type RoundOptions = { mutationParameters: number; tested?: ReadonlySet<string> };
+
+function applyOffset(candidate: StrategyDefinitionV1, field: Parameter, step: number, offset: number) {
+  const root = candidate as unknown as Record<string, unknown>;
+  const target = field.path.slice(0, -1).reduce((item, key) => item[key] as Record<string, unknown>, root);
+  const key = field.path.at(-1)!;
+  const next = new Big(String(target[key])).plus(new Big(step).times(offset));
+  target[key] = typeof target[key] === "string" ? next.toFixed() : next.toNumber();
+}
+
+export function roundCandidates(parent: StrategyDefinitionV1, steps: Record<string, number>, seed: number, round: number,
+  options?: RoundOptions) {
   const random = seededRandom(seed ^ Math.imul(round + 1, 0x9e3779b9));
   const fields = trainingParameters(parent).filter(field => steps[field.key] > 0);
+  const identity = options ? candidateKey : (candidate: StrategyDefinitionV1) => JSON.stringify(candidate);
+  const seen = new Set(options?.tested);
+  seen.add(identity(parent));
   const variants = round === 0 ? [parent] : [];
-  const seen = new Set([JSON.stringify(parent)]);
-  for (let attempt = 0; variants.length < CANDIDATES_PER_ROUND && attempt < 1600; attempt++) {
+  const fresh: StrategyDefinitionV1[] = [];
+  function accept(candidate: StrategyDefinitionV1, pool: StrategyDefinitionV1[]) {
+    const key = identity(candidate);
+    if (seen.has(key) || !validateStrategyDefinition(candidate).ok) return;
+    seen.add(key);
+    pool.push(candidate);
+  }
+
+  // Fresh candidates sample the whole step grid within ±30% of the parent,
+  // independently for each enabled field.
+  if (options) {
+    const ranges = fields.map(field => {
+      const bound = new Big(field.value).abs().times(0.3);
+      const step = steps[field.key];
+      const limit = bound.minus(bound.mod(step)).div(step).toNumber();
+      return { field, limit: Math.min(2 ** 52 - 1, limit) };
+    });
+    for (let attempt = 0; fresh.length < FRESH_CANDIDATES && attempt < 1600; attempt++) {
+      const candidate = structuredClone(parent);
+      for (const { field, limit } of ranges) {
+        const offset = Math.floor(random() * (2 * limit + 1)) - limit;
+        if (offset) applyOffset(candidate, field, steps[field.key], offset);
+      }
+      accept(candidate, fresh);
+    }
+    if (fresh.length < FRESH_CANDIDATES)
+      throw new Error("Could not generate 3 new fresh candidates within ±30%. Enable more parameters or reduce their steps.");
+  }
+
+  for (let attempt = 0; variants.length + fresh.length < CANDIDATES_PER_ROUND && attempt < (options ? 6400 : 1600); attempt++) {
     const candidate = structuredClone(parent);
     const chosen = new Set<Parameter>();
-    const count = 1 + Math.floor(random() * Math.min(fields.length, 3));
+    const count = 1 + Math.floor(random() * Math.min(fields.length, options?.mutationParameters ?? DEFAULT_MUTATION_PARAMETERS));
     while (chosen.size < count) chosen.add(fields[Math.floor(random() * fields.length)]);
     const radius = Math.min(256, 1 + Math.floor(attempt / 30));
     for (const field of Array.from(chosen)) {
-      const root = candidate as unknown as Record<string, unknown>;
-      const target = field.path.slice(0, -1).reduce((item, key) => item[key] as Record<string, unknown>, root);
-      const key = field.path.at(-1)!;
       const offset = (random() < 0.5 ? -1 : 1) * (1 + Math.floor(random() * radius));
-      const next = new Big(String(target[key])).plus(new Big(steps[field.key]).times(offset));
-      target[key] = typeof target[key] === "string" ? next.toFixed() : next.toNumber();
+      applyOffset(candidate, field, steps[field.key], offset);
     }
-    const identity = JSON.stringify(candidate);
-    if (seen.has(identity) || !validateStrategyDefinition(candidate).ok) continue;
-    seen.add(identity);
-    variants.push(candidate);
+    accept(candidate, variants);
   }
-  if (variants.length !== CANDIDATES_PER_ROUND)
+  if (variants.length + fresh.length !== CANDIDATES_PER_ROUND)
     throw new Error("Could not generate 20 valid variants. Enable more parameters or change their steps.");
-  return variants;
+  return [...variants, ...fresh];
 }

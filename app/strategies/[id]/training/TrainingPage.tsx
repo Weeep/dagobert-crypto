@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { StrategyDto } from "@/src/modules/strategy/dto/StrategyDto";
 import type { PairDto } from "@/src/modules/pair/dto/PairDto";
 import { MARKET_INTERVALS } from "@/src/shared/domain/MarketInterval";
-import { CANDIDATES_PER_ROUND, DEFAULT_TRAINING_ROUNDS, MAX_TRAINING_ROUNDS,
+import { CANDIDATES_PER_ROUND, DEFAULT_MUTATION_PARAMETERS, DEFAULT_TRAINING_ROUNDS, MAX_TRAINING_ROUNDS,
   trainingParameters } from "@/src/modules/strategy/training/mutations";
 import type { TrainingJobView, TrainingScore } from "@/src/modules/strategy/training/types";
 
@@ -44,18 +44,46 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return result;
 }
 
+function MutationFields({ parameters, steps, maximum }: {
+  parameters: ReturnType<typeof trainingParameters>;
+  steps?: Record<string, number>;
+  maximum?: number;
+}) {
+  return <>
+    <h2 className="text-lg font-semibold">Mutation settings</h2>
+    <p className="text-sm text-slate-400">Each mutation changes up to the selected number of parameters.
+      Each round includes three fresh candidates within ±30% of the parent. A step of 0 keeps a parameter fixed.</p>
+    <label className="block max-w-xs">Mutation parameters (max)
+      <input required className={control} name="mutationParameters" type="number" min="1" max={parameters.length || 1}
+        defaultValue={maximum ?? Math.min(DEFAULT_MUTATION_PARAMETERS, parameters.length || 1)} />
+    </label>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {parameters.map(field => <label key={field.key} className="min-w-0 break-words text-sm">
+        {field.key}
+        <input required className={control} name={field.key} type="number" step={field.integer ? "1" : "any"} min="0"
+          defaultValue={steps ? steps[field.key] ?? 0 : field.step} />
+      </label>)}
+    </div>
+  </>;
+}
+
+function readMutation(data: FormData, parameters: ReturnType<typeof trainingParameters>) {
+  return { mutationParameters: Number(data.get("mutationParameters")),
+    steps: Object.fromEntries(parameters.map(({ key }) => [key, Number(data.get(key))])) };
+}
+
 export default function TrainingPage({ id }: { id: string }) {
   const endpoint = `/api/strategies/${encodeURIComponent(id)}/training`;
   const [strategy, setStrategy] = useState<StrategyDto>();
   const [pairs, setPairs] = useState<PairDto[]>([]);
   const [symbol, setSymbol] = useState("");
   const [timeframe, setTimeframe] = useState("15m");
-  const [steps, setSteps] = useState<Record<string, string>>({});
   const [job, setJob] = useState<TrainingJobView | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const latest = strategy?.versions.at(-1);
   const parameters = useMemo(() => latest ? trainingParameters(latest.definition) : [], [latest]);
+  const pausedParameters = useMemo(() => job?.base ? trainingParameters(job.base) : [], [job?.base]);
   const active = job?.status === "QUEUED" || job?.status === "RUNNING" || job?.status === "PAUSED";
 
   useEffect(() => {
@@ -106,7 +134,7 @@ export default function TrainingPage({ id }: { id: string }) {
     void submit("POST", { symbol, timeframe, from: data.get("from"), to: data.get("to"),
       balance: data.get("balance"), perTrade: data.get("perTrade"), maxOpenPositions: Number(data.get("maxOpenPositions")),
       rounds: Number(data.get("rounds")),
-      steps: Object.fromEntries(parameters.map(field => [field.key, Number(steps[field.key] ?? field.step)])) });
+      ...readMutation(data, parameters) });
   }
 
   const done = job ? job.completedRounds * CANDIDATES_PER_ROUND + job.completedTrials : 0;
@@ -124,14 +152,29 @@ export default function TrainingPage({ id }: { id: string }) {
         <div className="flex gap-2">
           {job.status === "QUEUED" || job.status === "RUNNING" ? <button className={button} disabled={pending}
             onClick={() => void submit("PATCH", { jobId: job.id, action: "pause" })}>Pause</button> : null}
-          {job.status === "PAUSED" && <button className={button} disabled={pending}
-            onClick={() => void submit("PATCH", { jobId: job.id, action: "resume" })}>Resume</button>}
+          {job.status === "PAUSED" && <button type="submit" form="resume-training" className={button} disabled={pending}>Resume</button>}
           {active && <button className={button} disabled={pending}
             onClick={() => void submit("PATCH", { jobId: job.id, action: "stop" })}>Stop</button>}
         </div>
       </div>
       <p className="text-sm text-slate-400">{job.settings.symbol} · {job.settings.timeframe} ·
         {" "}{job.settings.from.slice(0, 10)} – {job.settings.to.slice(0, 10)} · v{job.settings.strategyVersion}</p>
+      {job.status === "PAUSED" && <>
+        <p className="text-sm text-slate-400">
+          Balance {job.settings.execution.assignedBudget} USDC · {job.settings.execution.amountPerPosition} USDC per trade ·
+          {" "}{job.settings.maxOpenPositions} max open positions · {job.rounds} rounds
+        </p>
+        <form id="resume-training" key={job.id} className="space-y-3" onSubmit={event => {
+          event.preventDefault();
+          void submit("PATCH", { jobId: job.id, action: "resume",
+            mutation: readMutation(new FormData(event.currentTarget), pausedParameters) });
+        }}>
+          <p className="text-sm text-slate-400">Changes apply when the next set of candidates is generated.</p>
+          <fieldset disabled={pending} className="space-y-3">
+            <MutationFields parameters={pausedParameters} steps={job.settings.steps} maximum={job.settings.mutationParameters} />
+          </fieldset>
+        </form>
+      </>}
       <progress aria-label="Training progress" value={done} max={total} className="w-full accent-emerald-500" />
       <p role="status" className="text-sm text-slate-300">{job.status} · {job.completedRounds}/{job.rounds} rounds · {done}/{total} backtests</p>
       {job.error && <p role="alert" className="text-sm text-rose-300">{job.error}</p>}
@@ -158,15 +201,7 @@ export default function TrainingPage({ id }: { id: string }) {
           <label>Max open positions<input required className={control} name="maxOpenPositions" type="number" min="1" defaultValue="5" /></label>
           <label>Rounds<input required className={control} name="rounds" type="number" min="1" max={MAX_TRAINING_ROUNDS} defaultValue={DEFAULT_TRAINING_ROUNDS} /></label>
         </div>
-        <h2 className="text-lg font-semibold">Mutation steps</h2>
-        <p className="text-sm text-slate-400">20 candidates per round. Set a step to 0 to keep that parameter fixed.</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {parameters.map(field => <label key={field.key} className="min-w-0 break-words text-sm">
-            {field.key} <span className="text-slate-400">· current {field.value}</span>
-            <input required className={control} type="number" step={field.integer ? "1" : "any"} min="0"
-              value={steps[field.key] ?? field.step} onChange={event => setSteps(state => ({ ...state, [field.key]: event.target.value }))} />
-          </label>)}
-        </div>
+        {latest && <MutationFields key={latest.version} parameters={parameters} />}
         <button type="submit" className={`${button} bg-emerald-700`} disabled={!parameters.length || !symbol}>Start training</button>
       </fieldset>
     </form>

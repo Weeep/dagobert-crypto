@@ -11,6 +11,13 @@ export type TrainingSettings = {
   maxOpenPositions: number;
   execution: BacktestExecutionConfig;
   steps: Record<string, number>;
+  mutationParameters?: number;
+};
+
+export type TrainingCandidates = {
+  tested: string[];
+  current?: StrategyDefinitionV1[];
+  legacySteps?: Record<string, number>;
 };
 
 export type TrainingScore = { profit: string; trades: number };
@@ -18,6 +25,7 @@ export type TrainingWinner = TrainingScore & { definition: StrategyDefinitionV1 
 export type TrainingJobView = {
   id: string;
   settings: TrainingSettings;
+  base: StrategyDefinitionV1;
   status: "QUEUED" | "RUNNING" | "PAUSED" | "STOPPED" | "COMPLETE" | "FAILED";
   rounds: number;
   completedRounds: number;
