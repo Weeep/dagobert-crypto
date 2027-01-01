@@ -107,3 +107,21 @@ test("EMA100 RSI pullback exposes the numeric fields of each entry and exit rule
   assert.equal(DEFAULT_MUTATION_PARAMETERS, 4);
   assert.equal(roundCandidates(definition, steps, 137, 0, { mutationParameters: DEFAULT_MUTATION_PARAMETERS }).length, 20);
 });
+
+test("fills all three fresh slots with regular mutations when the fresh range is exhausted", () => {
+  const definition: StrategyDefinitionV1 = {
+    schemaVersion: 1, name: "Narrow fresh range",
+    entry: { indicator: "RSI", period: 14, value: 45, operator: "LT" },
+    exit: { indicator: "POSITION_RETURN_PCT", value: 1, operator: "GTE" },
+  };
+  const steps = { "exit.value": 0.2 };
+  const tested = new Set([candidateKey(definition)]);
+  let warnings = 0;
+  const variants = roundCandidates(definition, steps, 137, 1, {
+    mutationParameters: 1, tested, onFreshFallback: () => { warnings++; },
+  });
+  assert.equal(warnings, 1);
+  assert.equal(variants.length, 20);
+  assert.equal(new Set(variants.map(candidateKey)).size, 20);
+  assert.ok(variants.every(candidate => !tested.has(candidateKey(candidate)) && validateStrategyDefinition(candidate).ok));
+});

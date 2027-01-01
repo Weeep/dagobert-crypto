@@ -31,6 +31,7 @@ export type TrainingJobView = {
   completedRounds: number;
   completedTrials: number;
   trialProgress: number | null;
+  freshFallbackRound: number | null;
   history: TrainingScore[];
   best: TrainingWinner | null;
   error: string | null;

@@ -90,13 +90,18 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
     const checkpoint = round === job.completedRounds ? saved?.current : undefined;
     // Older jobs did not store their candidate list. Finish their partial
     // round using the original generator and the pre-edit steps.
+    let freshFallback = false;
     const variants = checkpoint ?? (start > 0
       ? roundCandidates(parent, saved?.legacySteps ?? settings.steps, job.seed, round)
       : roundCandidates(parent, settings.steps, job.seed, round, {
         mutationParameters: settings.mutationParameters ?? LEGACY_MUTATION_PARAMETERS, tested,
+        onFreshFallback: () => { freshFallback = true; },
       }));
     if (!checkpoint && !(await prisma.strategyTrainingJob.updateMany({ where: owner,
-      data: { candidates: asJson({ tested: Array.from(tested), current: variants } satisfies TrainingCandidates) },
+      data: {
+        candidates: asJson({ tested: Array.from(tested), current: variants } satisfies TrainingCandidates),
+        ...(freshFallback ? { freshFallbackRound: round + 1 } : {}),
+      },
     })).count) return;
     for (let trial = start; trial < variants.length; trial++) {
       if (!await heartbeat(0)) return;

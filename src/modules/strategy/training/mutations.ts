@@ -85,7 +85,11 @@ function seededRandom(seed: number) {
   };
 }
 
-type RoundOptions = { mutationParameters: number; tested?: ReadonlySet<string> };
+type RoundOptions = {
+  mutationParameters: number;
+  tested?: ReadonlySet<string>;
+  onFreshFallback?: () => void;
+};
 
 function applyOffset(candidate: StrategyDefinitionV1, field: Parameter, step: number, offset: number) {
   const root = candidate as unknown as Record<string, unknown>;
@@ -128,8 +132,13 @@ export function roundCandidates(parent: StrategyDefinitionV1, steps: Record<stri
       }
       accept(candidate, fresh);
     }
-    if (fresh.length < FRESH_CANDIDATES)
-      throw new Error("Could not generate 3 new fresh candidates within ±30%. Enable more parameters or reduce their steps.");
+    if (fresh.length < FRESH_CANDIDATES) {
+      // Replace the entire fresh group. Its unused candidates remain eligible
+      // for normal mutation if they come up again.
+      fresh.forEach(candidate => seen.delete(identity(candidate)));
+      fresh.length = 0;
+      options.onFreshFallback?.();
+    }
   }
 
   for (let attempt = 0; variants.length + fresh.length < CANDIDATES_PER_ROUND && attempt < (options ? 6400 : 1600); attempt++) {

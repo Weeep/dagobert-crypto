@@ -17,23 +17,36 @@ const money = (profit: number) => `${profit < 0 ? "-" : ""}$${Math.abs(profit).t
 function ProfitChart({ history }: { history: TrainingScore[] }) {
   if (!history.length) return <p className="text-sm text-slate-400">The chart updates after each completed round.</p>;
   const points = history.map(({ profit }) => Number(profit));
+  let best = -Infinity;
+  const records = points.map(value => {
+    best = Math.max(best, value);
+    return best;
+  });
   const min = Math.min(0, ...points);
   const max = Math.max(0, ...points);
   const pad = Math.max((max - min) * 0.1, 0.01);
   const y = (value: number) => 15 + (max + pad - value) * 150 / (max - min + 2 * pad);
   const x = (index: number) => 68 + index * 480 / Math.max(1, points.length - 1);
-  return <svg viewBox="0 0 570 200" role="img" aria-label="Best net profit per training round" className="w-full">
+  return <figure>
+    <figcaption className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-300">
+      <span className="text-emerald-300">● Best in round</span>
+      <span className="text-amber-300">┄ Best so far</span>
+    </figcaption>
+    <svg viewBox="0 0 570 200" role="img" aria-label="Best net profit each round and best net profit so far" className="w-full">
     {[max + pad, 0, min - pad].map(value => <g key={value}>
       <line x1="65" x2="553" y1={y(value)} y2={y(value)} stroke="#475569" strokeDasharray={value === 0 ? "4 3" : undefined} />
       <text x="59" y={y(value) + 4} textAnchor="end" fill="#cbd5e1" fontSize="11">{money(value)}</text>
     </g>)}
+    <polyline fill="none" stroke="#fbbf24" strokeWidth="2" strokeDasharray="5 3"
+      points={records.map((value, i) => `${x(i)},${y(value)}`).join(" ")} />
     <polyline fill="none" stroke="#34d399" strokeWidth="2" points={points.map((value, i) => `${x(i)},${y(value)}`).join(" ")} />
     {points.map((value, i) => <circle key={i} cx={x(i)} cy={y(value)} r={points.length > 100 ? 1.6 : 3.2} fill="#6ee7b7">
-      <title>{`Round ${i + 1} · ${money(value)} · ${history[i].trades} closed trades`}</title>
+      <title>{`Round ${i + 1} · ${money(value)} · ${history[i].trades} closed trades · Best so far: ${money(records[i])}`}</title>
     </circle>)}
     <text x="68" y="185" fill="#cbd5e1" fontSize="11">Round 1</text>
     {points.length > 1 && <text x="548" y="185" textAnchor="end" fill="#cbd5e1" fontSize="11">Round {points.length}</text>}
-  </svg>;
+    </svg>
+  </figure>;
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -214,6 +227,10 @@ export default function TrainingPage({ id }: { id: string }) {
           ? "Preparing the next backtest…"
           : `Backtest ${done + 1} of ${total} · ${job.trialProgress}%`}</p>
       )}
+      {job.freshFallbackRound != null && <p className="text-sm text-amber-300">
+        Round {job.freshFallbackRound}: Could not generate three new fresh candidates within ±30%.
+        {active ? " Training continues with regular mutations in their place." : " Regular mutations replaced the three fresh candidates."}
+      </p>}
       {job.error && <p role="alert" className="text-sm text-rose-300">{job.error}</p>}
       <ProfitChart history={job.history} />
       {job.best && <details>
