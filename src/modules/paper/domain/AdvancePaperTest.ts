@@ -36,6 +36,13 @@ export type PaperAdvanceInput = {
   candles: readonly Candle[];
   quote: PaperQuote;
   positionId: () => string;
+  backtestWindow?: {
+    continuous: boolean;
+    lookback: number;
+    evaluate?: typeof evaluateStrategy;
+    evaluationCandles: readonly Candle[];
+    windowIndicatorCache?: StrategyEngineInput["windowIndicatorCache"];
+  };
   candleEvaluations?: StrategyEngineInput["candleEvaluations"];
   minuteExecution?: { openTime: Date; legacyQuote?: PaperQuote };
 };
@@ -86,7 +93,8 @@ export function advancePaperTest(input: PaperAdvanceInput) {
   const expectedOpen = Math.floor(observed / intervalMs) * intervalMs - intervalMs;
   const latest = candle?.openTime.getTime();
   const freshCandle = candle && latest === expectedOpen &&
-    candles.every((c, i) => i === 0 || c.openTime.getTime() === candles[i - 1].openTime.getTime() + intervalMs);
+    (input.backtestWindow?.continuous ?? candles.every((c, i) =>
+      i === 0 || c.openTime.getTime() === candles[i - 1].openTime.getTime() + intervalMs));
   const newCandle = freshCandle && latest > (lastCandleOpenTime?.getTime() ?? -Infinity);
   const activation = input.activatedAt?.getTime() ?? Infinity;
   const canBuy = input.status === "ACTIVE" && portfolio.openPositions.length < input.maxOpenPositions;
@@ -172,7 +180,7 @@ export function advancePaperTest(input: PaperAdvanceInput) {
         atrEntryReady(setup, observed, quote.ask));
       state.dynamicPositionLevels = { ...state.dynamicPositionLevels };
     }
-    const lookback = Math.max(requiredCandles(definition.entry), requiredCandles(definition.exit));
+    const lookback = input.backtestWindow?.lookback ?? Math.max(requiredCandles(definition.entry), requiredCandles(definition.exit));
     const trailing = hasTrailingExit(definition.exit);
     const oldest = portfolio.openPositions.reduce((n, p) =>
       !minuteExecution || legacyIds.has(p.id) ? Math.min(n, Date.parse(p.openedAt)) : n, Infinity);
@@ -181,8 +189,9 @@ export function advancePaperTest(input: PaperAdvanceInput) {
       : 1;
     const need = Math.max(lookback, lotLookback);
     if (candles.length >= need) {
-      const evaluate = (positions: BacktestOpenPosition[], executionPrice?: string) => evaluateStrategy({
-        definition, candleEvaluations: input.candleEvaluations, candles: candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady, executionPrice,
+      const evaluate = (positions: BacktestOpenPosition[], executionPrice?: string) => (input.backtestWindow?.evaluate ?? evaluateStrategy)({
+        definition, candleEvaluations: input.candleEvaluations, windowIndicatorCache: input.backtestWindow?.windowIndicatorCache,
+        candles: input.backtestWindow && need === lookback ? input.backtestWindow.evaluationCandles : candles.slice(-need), evaluatedCandle: candle, atrRetestReady: atrReady, executionPrice,
         position: {
           hasOpenPositions: positions.length > 0,
           openPositionCount: positions.length, exitFeeRate: settings.feeRate,

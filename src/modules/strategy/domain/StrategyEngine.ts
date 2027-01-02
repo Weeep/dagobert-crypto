@@ -24,6 +24,7 @@ export type StrategyPositionContext = {
 };
 export type StrategyEngineInput = {
   definition: StrategyDefinitionV1;
+  windowIndicatorCache?: ConditionEvaluationContext["windowIndicatorCache"];
   candleEvaluations?: ConditionEvaluationContext["candleEvaluations"];
   atrRetestReady?: boolean;
   executionPrice?: string;
@@ -53,9 +54,7 @@ export class StrategyEngineInputError extends Error {
   constructor(message: string) { super(message); this.name = "StrategyEngineInputError"; }
 }
 
-function validateInput(input: StrategyEngineInput): void {
-  if (!validateStrategyDefinition(input.definition).ok)
-    throw new StrategyEngineInputError("strategy definition is invalid or unsupported");
+function validatePosition(input: StrategyEngineInput): void {
   if (!Number.isSafeInteger(input.position.openPositionCount) || input.position.openPositionCount < 0)
     throw new StrategyEngineInputError("openPositionCount must be a non-negative safe integer");
   if (input.position.hasOpenPositions !== (input.position.openPositionCount > 0))
@@ -74,6 +73,9 @@ function validateInput(input: StrategyEngineInput): void {
       throw new StrategyEngineInputError("position lot ids must be non-empty and unique");
     positionIds.add(position.id);
   }
+}
+
+function validateCandles(input: StrategyEngineInput): void {
   if (input.candles.length === 0) throw new StrategyEngineInputError("candle history is required");
   if (!input.evaluatedCandle.isClosed) throw new StrategyEngineInputError("evaluated candle must be closed");
   if (!Number.isFinite(input.evaluatedCandle.openTime.getTime()) || !Number.isFinite(input.evaluatedCandle.closeTime.getTime()))
@@ -108,10 +110,35 @@ function validateInput(input: StrategyEngineInput): void {
     throw new StrategyEngineInputError("evaluated candle must be the final unique candle in history");
 }
 
+function assertDefinition(definition: StrategyDefinitionV1) {
+  if (!validateStrategyDefinition(definition).ok)
+    throw new StrategyEngineInputError("strategy definition is invalid or unsupported");
+}
+
 /** Produces a deterministic intent only; risk validation and execution remain downstream. */
 export function evaluateStrategy(input: StrategyEngineInput): StrategyEvaluation {
-  validateInput(input);
-  return evaluateStrategyCore(input, { candles: input.candles, candleEvaluations: input.candleEvaluations }, evaluateCondition);
+  assertDefinition(input.definition);
+  validatePosition(input);
+  validateCandles(input);
+  return evaluateStrategyCore(input, {
+    candles: input.candles, candleEvaluations: input.candleEvaluations, windowIndicatorCache: input.windowIndicatorCache,
+  }, evaluateCondition);
+}
+
+/** Evaluates immutable candle windows belonging to a single minute backtest. */
+export function createMinuteStrategyEvaluator(definition: StrategyDefinitionV1) {
+  assertDefinition(definition);
+  let validatedWindow: readonly Candle[] | undefined;
+  return (input: StrategyEngineInput): StrategyEvaluation => {
+    validatePosition(input);
+    if (input.candles !== validatedWindow) {
+      validateCandles(input);
+      validatedWindow = input.candles;
+    }
+    return evaluateStrategyCore(input, {
+      candles: input.candles, candleEvaluations: input.candleEvaluations, windowIndicatorCache: input.windowIndicatorCache,
+    }, evaluateValidatedCondition);
+  };
 }
 
 function evaluateStrategyCore(

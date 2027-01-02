@@ -1,3 +1,4 @@
+import type { Candle } from "@/src/modules/market";
 import Big from "big.js";
 
 export type IndicatorPrice = {
@@ -152,3 +153,24 @@ export function createHistoricalIndicatorCache(
     rsi: (period, at) => (rsiSeries.get(period) ?? buildRsi(period))[index(at)],
   };
 }
+
+// A backtest job shares immutable contiguous slices of the same candle series.
+export function createWindowIndicatorCache(history: readonly Candle[]) {
+  const indexes = new WeakMap(history.map((candle, index) => [candle, index]));
+  const values = new Map<string, number | null>();
+  return (calculate: typeof calculateEma, candles: readonly Candle[], period: number) => {
+    const first = indexes.get(candles[0]);
+    const last = indexes.get(candles[candles.length - 1]);
+    if (first === undefined || last === undefined || last - first + 1 !== candles.length)
+      return calculate(candles, period);
+    const key = `${calculate === calculateEma ? "EMA" : "RSI"}:${period}:${first}:${last}`;
+    const cached = values.get(key);
+    if (cached !== undefined) return cached;
+    const value = calculate(candles, period);
+    if (values.size >= 100_000) values.delete(values.keys().next().value!);
+    values.set(key, value);
+    return value;
+  };
+}
+
+export type WindowIndicatorCache = ReturnType<typeof createWindowIndicatorCache>;

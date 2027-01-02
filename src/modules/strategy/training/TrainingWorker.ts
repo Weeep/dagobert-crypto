@@ -8,6 +8,7 @@ import { MARKET_INTERVAL_MILLISECONDS } from "@/src/shared/domain/MarketInterval
 import { MINUTE_MS } from "@/src/modules/market/backtest/retention";
 import type { MinutePrice } from "@/src/modules/market/backtest/MinutePrices";
 import { runMinuteBacktest } from "@/src/modules/bot/domain/MinuteBacktestRunner";
+import { createWindowIndicatorCache } from "../domain/TechnicalIndicators";
 import type { StrategyDefinitionV1 } from "../domain/StrategyDefinition";
 import { candidateKey, CANDIDATES_PER_ROUND, LEGACY_MUTATION_PARAMETERS, roundCandidates } from "./mutations";
 import type { TrainingCandidates, TrainingScore, TrainingSettings, TrainingWinner } from "./types";
@@ -60,6 +61,7 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
   if (!range.length || range.length !== (+last - +first) / interval + 1 ||
       range.some((candle, index) => +candle.openTime !== +first + index * interval))
     throw new Error("Missing strategy candles in the training range.");
+  const windowIndicatorCache = createWindowIndicatorCache(candles);
   const source = () => backtestMinuteData.read(settings.symbol, from, to);
   const cache: MinutePrice[] | null = (+to - +from) / MINUTE_MS <= 200_000 ? [] : null;
   const heartbeat = async (trialProgress?: number) => {
@@ -118,7 +120,7 @@ async function train(job: StrategyTrainingJob, owner: { id: string; lease: strin
       };
       const definition = variants[trial];
       const result = await runMinuteBacktest({
-        definition, candles, backtestFrom: from, backtestTo: to, execution: settings.execution,
+        definition, candles, windowIndicatorCache, backtestFrom: from, backtestTo: to, execution: settings.execution,
         includeFullTimeline: false, maxOpenPositions: settings.maxOpenPositions,
       }, prices());
       if (controlChanged) return;

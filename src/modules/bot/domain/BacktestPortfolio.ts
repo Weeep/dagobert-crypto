@@ -282,6 +282,26 @@ export function closeSelectedBacktestPositions(
   return { portfolio: next, positions: positions.map((position) => ({ ...position })), fills };
 }
 
+/** Marks equity throughout a minute backtest without allocating a full snapshot. */
+export function createBacktestEquityMarker() {
+  let positions: BacktestPortfolio["openPositions"] | undefined;
+  let quantity = new Big(0);
+  let cash: string | undefined;
+  let cashValue = new Big(0);
+  return (portfolio: BacktestPortfolio, marketPrice: string): Big => {
+    const price = positive(marketPrice, "marketPrice");
+    if (positions !== portfolio.openPositions) {
+      positions = portfolio.openPositions;
+      quantity = sum(positions.map(position => position.quantity));
+    }
+    if (cash !== portfolio.cash) {
+      cash = portfolio.cash;
+      cashValue = decimal(cash, "portfolio.cash");
+    }
+    return quantity.eq(0) ? cashValue : cashValue.plus(quantity.times(price));
+  };
+}
+
 export function snapshotBacktestPortfolio(
   portfolio: BacktestPortfolio,
   marketPrice: string,

@@ -1,6 +1,6 @@
 import Big from "big.js";
 import type { Candle } from "@/src/modules/market";
-import { calculateEma, calculateRsi, type HistoricalIndicatorCache } from "./TechnicalIndicators";
+import { calculateEma, calculateRsi, type HistoricalIndicatorCache, type WindowIndicatorCache } from "./TechnicalIndicators";
 import {
   calculateCandleBodyChangePct,
   classifyCandleDirection,
@@ -24,6 +24,7 @@ export type ConditionEvaluationContext = {
   /** Inclusive candle index used by validated historical evaluation. */
   endIndex?: number;
   indicatorCache?: HistoricalIndicatorCache;
+  windowIndicatorCache?: WindowIndicatorCache;
   /** Shared only while the evaluation candle and its history window are identical. */
   candleEvaluations?: Map<StrategyCondition, ConditionEvaluation>;
   position?: StrategyPositionLotContext;
@@ -31,6 +32,11 @@ export type ConditionEvaluationContext = {
   atrRetestReady?: boolean;
   executionPrice?: string;
 };
+
+const windowIndicator = (context: ConditionEvaluationContext, calculate: typeof calculateEma,
+  candles: readonly Candle[], period: number) => context.windowIndicatorCache
+  ? context.windowIndicatorCache(calculate, candles, period)
+  : calculate(candles, period);
 
 const endIndex = (context: ConditionEvaluationContext) => context.endIndex ?? context.candles.length - 1;
 const availableCandles = (context: ConditionEvaluationContext) => endIndex(context) + 1;
@@ -117,13 +123,13 @@ function evaluateNodeUncached(
     // backtest series, whereas live evaluation only loads `required` candles.
     const crossingCandles = crossing ? trailingCandles(context, required) : null;
     const observed = crossingCandles
-      ? calculateRsi(crossingCandles, condition.period)
+      ? windowIndicator(context, calculateRsi, crossingCandles, condition.period)
       : context.indicatorCache
         ? context.indicatorCache.rsi(condition.period, endIndex(context))
-        : calculateRsi(historicalCandles(context), condition.period);
+        : windowIndicator(context, calculateRsi, historicalCandles(context), condition.period);
     if (observed === null) return insufficient("RSI", required, availableCandles(context));
     const previousObserved = crossingCandles
-      ? calculateRsi(crossingCandles.slice(0, -1), condition.period)
+      ? windowIndicator(context, calculateRsi, crossingCandles.slice(0, -1), condition.period)
       : null;
     if (crossing && previousObserved === null)
       return insufficient("RSI", required, availableCandles(context));
@@ -229,7 +235,7 @@ function evaluateNodeUncached(
     const firstIndex = calculationCandles.length - condition.confirmationCandles - 1;
     const selected = calculationCandles.slice(firstIndex);
     const emas = selected.map((_, index) =>
-      calculateEma(calculationCandles.slice(0, firstIndex + index + 1), condition.period)!);
+      windowIndicator(context, calculateEma, calculationCandles.slice(0, firstIndex + index + 1), condition.period)!);
     const closes = selected.map((candle) => new Big(candle.close));
     const confirmedSides = closes.slice(1).map((close, index) => condition.direction === "ABOVE"
       ? close.gt(emas[index + 1]) : close.lt(emas[index + 1]));
@@ -253,7 +259,7 @@ function evaluateNodeUncached(
     // from that same bounded window in backtests so each EMA has an identical
     // SMA seed in both execution modes.
     const calculationCandles = trailingCandles(context, 100);
-    const emas = periods.map((period) => calculateEma(calculationCandles, period));
+    const emas = periods.map((period) => windowIndicator(context, calculateEma, calculationCandles, period));
     if (emas.some((ema) => ema === null)) return insufficient("MARKET_REGIME", 100, availableCandles(context));
     const [ema7, ema25, ema100] = emas as [number, number, number];
     const observed = ema7 > ema25 && ema25 > ema100 ? "BULLISH"
@@ -273,8 +279,8 @@ function evaluateNodeUncached(
     // The earlier value is the SMA seed after `period` candles and the current
     // value is obtained after applying the following lookback candles.
     const calculationCandles = trailingCandles(context, required);
-    const previousEma = calculateEma(calculationCandles.slice(0, condition.period), condition.period);
-    const currentEma = calculateEma(calculationCandles, condition.period);
+    const previousEma = windowIndicator(context, calculateEma, calculationCandles.slice(0, condition.period), condition.period);
+    const currentEma = windowIndicator(context, calculateEma, calculationCandles, condition.period);
     if (currentEma === null || previousEma === null) return insufficient("EMA_SLOPE", required, availableCandles(context));
     const slopePct = new Big(previousEma).eq(0) ? null
       : new Big(currentEma).minus(previousEma).div(previousEma).times(100).toString();
@@ -289,7 +295,7 @@ function evaluateNodeUncached(
   if ("indicator" in condition && condition.indicator === "EMA_DEVIATION_PCT") {
     const observedEma = context.indicatorCache
       ? context.indicatorCache.ema(condition.period, endIndex(context))
-      : calculateEma(historicalCandles(context), condition.period);
+      : windowIndicator(context, calculateEma, historicalCandles(context), condition.period);
     if (observedEma === null) return insufficient("EMA_DEVIATION_PCT", condition.period, availableCandles(context));
     const close = new Big(latestCandle(context).close);
     const ema = new Big(observedEma);
@@ -309,7 +315,7 @@ function evaluateNodeUncached(
   if ("indicator" in condition) {
     const observedEma = context.indicatorCache
       ? context.indicatorCache.ema(condition.period, endIndex(context))
-      : calculateEma(historicalCandles(context), condition.period);
+      : windowIndicator(context, calculateEma, historicalCandles(context), condition.period);
     if (observedEma === null) return insufficient("EMA_DISTANCE", condition.period, availableCandles(context));
     const close = new Big(latestCandle(context).close);
     const ema = new Big(observedEma);

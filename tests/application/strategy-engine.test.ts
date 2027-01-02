@@ -395,3 +395,16 @@ test("reuses candle-only signals but recalculates exit comparisons for each minu
   assert.equal(candleEvaluations.has(priceExit), false);
   assert.deepEqual(second, evaluateStrategy({ ...input, executionPrice: "106" }));
 });
+
+test("shares indicator values by exact window and period across strategy candidates", async () => {
+  const { calculateEma, calculateRsi, createWindowIndicatorCache } =
+    await import("@/src/modules/strategy/domain/TechnicalIndicators");
+  const history = candles([100, 111, 102, 119, 106, 109, 124]);
+  const cache = createWindowIndicatorCache(history);
+  for (const window of [history, history.slice(1), history.slice(0, -1), history.slice(2)]) {
+    for (const period of [2, 3]) {
+      assert.equal(cache(calculateEma, window, period), calculateEma(window, period));
+      assert.equal(cache(calculateRsi, window, period), calculateRsi(window, period));
+    }
+  }
+});
